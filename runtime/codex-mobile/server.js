@@ -69,8 +69,9 @@ function authEvent(method,p){if(method==='account/login/completed'&&auth.pending
 setInterval(()=>{if(auth.pending)checkAccount()},5000).unref();
 const phoneRequests=new Map();
 
-const openWorkshopThread = require('./workshop-thread').createWorkshopOpener(rpc,workshopDir);
-const workshop=require('../eva-workshop/service').create(rpc);
+const workshopRpc=createPersonaRpc(requestCodex,{personal:false});
+const openWorkshopThread = require('./workshop-thread').createWorkshopOpener(workshopRpc,workshopDir);
+const workshop=require('../eva-workshop/service').create(workshopRpc);
 const allowed=new Set(['thread/list','thread/start','thread/resume','thread/read','thread/delete','turn/start','turn/steer','turn/interrupt','model/list']);
 // Mobile history uses messages and turn state. Tool transcripts can dwarf the conversation.
 function mobileThreadView(result){

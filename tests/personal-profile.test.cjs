@@ -48,19 +48,26 @@ test('new and resumed turns and external characters reread private style; the st
     const p=require('./persona'),calls=[];
     const rpc=p.createPersonaRpc(async(m,params)=>{calls.push(params);return {thread:{id:'t'},model:'m'};});
     (async()=>{
+      const mem=require('./conversation-memory');
+      a.equal(mem.recentNotes(),'');mem.appendNote('SYNTHETIC-PRIVATE-MEMORY');
       profile.setStyle('ПРИМЕР-ЛИЧНОГО-ТОНА-1');
       await rpc('thread/start');a.match(calls.at(-1).developerInstructions,/ТОНА-1/);
       profile.setStyle('ПРИМЕР-ЛИЧНОГО-ТОНА-2');
       await rpc('thread/resume',{threadId:'t'});a.match(calls.at(-1).developerInstructions,/ТОНА-2/);
       await rpc('turn/start',{threadId:'t',spoken:true});
       const voice=calls.at(-1).collaborationMode.settings.developer_instructions;
+      a.match(voice,/SYNTHETIC-PRIVATE-MEMORY/);
+      const background=p.createPersonaRpc(async(_,params)=>{a.doesNotMatch(params.developerInstructions,/SYNTHETIC-PRIVATE-MEMORY/);return {}} ,{personal:false});
+      await background('thread/start');
+      a.doesNotMatch(p.forCharacter('Ева'),/SYNTHETIC-PRIVATE-MEMORY/);
       a.match(voice,/ТОНА-2/);a.match(voice,/будут слушать/);a.doesNotMatch(voice,/ТОНА-1/);
       a.match(p.forCharacter('Ева'),/ТОНА-2/);a.match(p.forCharacter('Луна'),/ТОНА-2/);
       let invoked=false;
       const gen=require('./stream-dialogue').createStreamGenerator({
         listModels:async()=>({data:[{model:'gpt-6-luna'}]}),
-        run:async(_,args)=>{invoked=true;a.doesNotMatch(JSON.stringify(args),/ПРИМЕР-ЛИЧНОГО/);throw Error('end');}});
+        run:async(_,args)=>{invoked=true;a.doesNotMatch(JSON.stringify(args),/ПРИМЕР-ЛИЧНОГО|SYNTHETIC-PRIVATE-MEMORY/);throw Error('end');}});
       await gen('music');a.equal(invoked,true);
+      require('node:fs').unlinkSync(mem.memoryFile());
       profile.setStyle('');await rpc('turn/start',{threadId:'t'});
       a.equal(calls.at(-1).collaborationMode.settings.developer_instructions,p.codexInstructions);
     })().catch(e=>{console.error(e);process.exitCode=1;})`],{cwd:runtime,env:{...process.env,EVA_RUNTIME_HOME:home}});
