@@ -93,26 +93,47 @@ public final class HomeSmoke extends Instrumentation {
             });
         });
         if (drawn.poll(30, TimeUnit.SECONDS) == null) throw new AssertionError("Missing WebView frame: " + selector);
-        String rect = dom("(()=>{const r=document.querySelector(" + JSONObject.quote(selector)
-            + ").getBoundingClientRect();return [(r.left+r.width/2)/innerWidth,(r.top+r.height/2)/innerHeight]})()");
+        // Verify which control receives the tap inside the real Android WebView.
+        // The cold AVD may route injected screen input to a transient system window.
+        String quoted = JSONObject.quote(selector);
+        String rect = dom("(()=>{const e=document.querySelector(" + quoted + ");"
+                + "const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;"
+                + "if(!e.contains(document.elementFromPoint(x,y)))return null;"
+                + "window.evaSmokeClick=false;e.addEventListener('click',()=>window.evaSmokeClick=true,{once:true});"
+                + "return [x/innerWidth,y/innerWidth]})()");
         JSONArray point = new JSONArray(rect);
         float nx = (float) point.getDouble(0), ny = (float) point.getDouble(1);
-        if (nx < 0 || nx > 1 || ny < 0 || ny > 1) throw new AssertionError("Outside screen: " + selector);
-        float[] pixels = new float[2];
+        float[] local = new float[2];
+        int[] origin = new int[2];
         runOnMainSync(() -> {
             WebView web = webView(home.getWindow().getDecorView());
-            int[] location = new int[2];
-            web.getLocationOnScreen(location);
-            pixels[0] = location[0] + nx * web.getWidth();
-            pixels[1] = location[1] + ny * web.getHeight();
+            web.getLocationOnScreen(origin);
+            local[0] = nx * web.getWidth();
+            local[1] = ny * web.getWidth(); // Both axes share the same CSS pixel scale.
+            if (local[0] < 0 || local[0] >= web.getWidth() || local[1] < 0 || local[1] >= web.getHeight()) {
+                throw new AssertionError("Outside WebView: " + selector);
+            }
         });
-        long start = SystemClock.uptimeMillis();
-        for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
-            MotionEvent event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, pixels[0], pixels[1], 0);
-            event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
-            try { sendPointerSync(event); } finally { event.recycle(); }
-            if (action == MotionEvent.ACTION_DOWN) SystemClock.sleep(60);
+        for (boolean throughSystem : new boolean[]{true, false}) {
+            long start = SystemClock.uptimeMillis();
+            for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+                float x = local[0] + (throughSystem ? origin[0] : 0);
+                float y = local[1] + (throughSystem ? origin[1] : 0);
+                MotionEvent event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, x, y, 0);
+                event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+                try {
+                    if (throughSystem) sendPointerSync(event);
+                    else runOnMainSync(() -> webView(home.getWindow().getDecorView()).dispatchTouchEvent(event));
+                } finally { event.recycle(); }
+                if (action == MotionEvent.ACTION_DOWN) SystemClock.sleep(60);
+            }
+            long limit = SystemClock.elapsedRealtime() + 8000;
+            do {
+                if ("true".equals(dom("window.evaSmokeClick"))) return;
+                SystemClock.sleep(150);
+            } while (SystemClock.elapsedRealtime() < limit);
         }
+        throw new AssertionError("Touch did not reach " + selector);
     }
 
     private boolean activePackage(String expected) {
