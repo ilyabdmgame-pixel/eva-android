@@ -83,6 +83,16 @@ public final class HomeSmoke extends Instrumentation {
 
     private void tap(String selector) throws Exception {
         visible(selector);
+        // The native battery badge shifts this header during cold start. Wait for
+        // Chromium to submit the measured layout before injecting a screen tap.
+        ArrayBlockingQueue<Boolean> drawn = new ArrayBlockingQueue<>(1);
+        home.runOnUiThread(() -> {
+            WebView view = webView(home.getWindow().getDecorView());
+            if (view != null) view.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+                @Override public void onComplete(long id) { drawn.offer(true); }
+            });
+        });
+        if (drawn.poll(30, TimeUnit.SECONDS) == null) throw new AssertionError("Missing WebView frame: " + selector);
         String rect = dom("(()=>{const r=document.querySelector(" + JSONObject.quote(selector)
             + ").getBoundingClientRect();return [(r.left+r.width/2)/innerWidth,(r.top+r.height/2)/innerHeight]})()");
         JSONArray point = new JSONArray(rect);
@@ -121,6 +131,7 @@ public final class HomeSmoke extends Instrumentation {
             if (!getUiAutomation().performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)) throw new AssertionError("System rejected HOME");
             await("launcher window", () -> home != null && activePackage(pkg));
             await("launcher ready", () -> "true".equals(dom("typeof window.openDeviceMonitor==='function' && typeof window.setHomeActive==='function'")));
+            visible("#battery:not([hidden])");
             tap("#device-monitor");
             visible("#sheet[data-page='device-monitor'] .device-metrics");
             tap("button[data-tab='services']");
