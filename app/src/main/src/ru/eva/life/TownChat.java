@@ -94,7 +94,7 @@ final class TownChat {
    if(!SpeechRecognizer.isRecognitionAvailable(home)){
      error("mic","В Android не выбран сервис распознавания речи.");return;
    }
-   mic=SpeechRecognizer.createSpeechRecognizer(home);
+   mic=ru.eva.envtest.ChatSpeechRecognizer.create(home);
    mic.setRecognitionListener(new RecognitionListener(){
     public void onReadyForSpeech(Bundle b){event("mic","status","listening");}
     public void onResults(Bundle b){ArrayList<String> lines=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);cancelMic();if(lines!=null&&!lines.isEmpty())event("mic","text",lines.get(0));else error("mic","Не расслышала. Попробуй ещё раз.");}

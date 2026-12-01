@@ -328,7 +328,7 @@ public final class MainActivity extends Activity implements CodexService.Listene
       });
     });
   }
-  private void startNativeRecognition(){if(!SpeechRecognizer.isRecognitionAvailable(this)){sendRecognitionFinish("service-not-allowed");return;}if(recognizer!=null){recognizer.destroy();recognizer=null;}recognizer=SpeechRecognizer.createSpeechRecognizer(this);recognizer.setRecognitionListener(new RecognitionListener(){
+  private void startNativeRecognition(){if(!SpeechRecognizer.isRecognitionAvailable(this)){sendRecognitionFinish("service-not-allowed");return;}if(recognizer!=null){recognizer.destroy();recognizer=null;}recognizer=ChatSpeechRecognizer.create(this);recognizer.setRecognitionListener(new RecognitionListener(){
     public void onReadyForSpeech(Bundle x){} public void onBeginningOfSpeech(){} public void onRmsChanged(float x){} public void onBufferReceived(byte[] x){} public void onEndOfSpeech(){} public void onEvent(int x,Bundle y){}
     public void onPartialResults(Bundle x){sendRecognitionResult(x,false);} public void onResults(Bundle x){sendRecognitionResult(x,true);sendRecognitionFinish(null);if(recognizer!=null){recognizer.destroy();recognizer=null;}}
     public void onError(int error){String reason=error==SpeechRecognizer.ERROR_NO_MATCH||error==SpeechRecognizer.ERROR_SPEECH_TIMEOUT?"no-speech":error==SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS?"not-allowed":error==SpeechRecognizer.ERROR_CLIENT?"aborted":"network";sendRecognitionFinish(reason);if(recognizer!=null){recognizer.destroy();recognizer=null;}}

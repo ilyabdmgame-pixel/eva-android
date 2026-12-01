@@ -19,7 +19,8 @@ function boneName(raw) {
   if(/head|eye|jaw|neck/.test(n))return 'head';
   if(/hips|pelvis/.test(n))return 'pelvis';
   if(/spine|chest/.test(n))return 'chest';
-  const side=/left|^l(?:arm|leg|upper|lower|foot|hand|shin|thigh)|^jbipl/.test(n)?'left':
+  const suffix=/[._-]([lr])$/i.exec(raw||'');
+  const side=suffix?(suffix[1].toLowerCase()==='l'?'left':'right'):/left|^l(?:arm|leg|upper|lower|foot|hand|shin|thigh)|^jbipl/.test(n)?'left':
              /right|^r(?:arm|leg|upper|lower|foot|hand|shin|thigh)|^jbipr/.test(n)?'right':'';
   if(!side)return '';
   if(/upperleg|upleg|thigh/.test(n))return side+'Thigh';

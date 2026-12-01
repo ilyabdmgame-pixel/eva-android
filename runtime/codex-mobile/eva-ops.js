@@ -8,7 +8,7 @@ const {spawnSync}=require('node:child_process');
 
 const phoneTools={
   phone:['phone.js','battery cameras photo contacts call torch vibrate volume clipboard accessibility-status accessibility-settings screen screenshot click open-app open-url'],
-  adb:['android-control.js','status connect screenshot screen tap swipe key text apps foreground home-role memory thermal services'],
+  adb:['android-control.js','status connect screenshot screen ui tap-id tap swipe key text apps foreground home-role memory thermal services'],
   intent:['phone-actions.js','app url search maps settings timer dial'],
   music:['music-control.js','next previous play pause'],
   notes:['notes.js','list add update delete'],
@@ -131,6 +131,7 @@ function help(){
   return ['node eva-ops.js <группа> <операция> [аргументы]',''].concat(Object.entries(operations).map(([key,verbs])=>
     key+' — '+descriptions[key]+'\n  '+verbs.join(' · ')),['',
     'server list [профиль] · server status|logs|restart <профиль> <служба>','server uptime|disk|memory|services <профиль>',
+    'adb ui <пакет> · adb tap-id <пакет> <resource-id>',
     'project audit|install-check|install <APK> · project compare <прежний APK> <новый APK>','phone photo front|back · adb key back|home|recent|enter',
     'Список в JSON: list --json. Аргументы с пробелами передавай одной строкой.']).join('\n');
 }

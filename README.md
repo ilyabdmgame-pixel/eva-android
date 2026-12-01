@@ -81,11 +81,17 @@ GitHub Actions запускает обе проверки для `main` и pull 
 ```sh
 node runtime/codex-mobile/eva-ops.js phone battery
 node runtime/codex-mobile/eva-ops.js adb home-role
+node runtime/codex-mobile/eva-ops.js adb ui org.evaassistant.app
+node runtime/codex-mobile/eva-ops.js adb tap-id org.evaassistant.app header-toggle
 node runtime/codex-mobile/eva-ops.js server list work
 node runtime/codex-mobile/eva-ops.js server status work worker
 node runtime/codex-mobile/eva-ops.js github checks
 node runtime/codex-mobile/eva-ops.js project check
 ```
+
+Список `adb ui` показывает кликабельные элементы выбранного пакета. `adb tap-id` заново находит кнопку по точному ID и проверяет активное приложение перед нажатием. Уже подключённое устройство используется повторно. Встроенный чат передаёт диктовку через Android. Когда системной службой распознавания назначена сама Ева, чат обращается к движку системного диалога ввода речи.
+
+Готовые инструкции для Codex находятся в [eva-phone](skills/eva-phone/SKILL.md) и [eva-crm](skills/eva-crm/SKILL.md). Чтобы подключить их в своём окружении, скопируй нужную папку из `skills/` в `~/.codex/skills/`. Профили сервера и сведения о своей установке храни локально.
 
 Команды для телефона используют настроенный нативный интерфейс или ранее сопряжённый ADB. Серверы берутся из личного файла `~/.config/eva/operations.json`. В проекте можно работать с настройками по умолчанию. Пример профиля для рабочего сервера с уже настроенным псевдонимом SSH:
 

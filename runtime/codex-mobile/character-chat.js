@@ -12,6 +12,22 @@
   let selected = '', failed = '', current = null, pending = null, clock = 0, tick = 0, lastPaint = -Infinity;
   const visible = () => !document.hidden && !stage.hidden && !document.body.classList.contains('eva-pet-chat');
   const headers = () => ({'x-codex-token': location.hash.slice(1)});
+  let waveUntil = 0;
+  function chatState() {
+    const classes = stage.classList;
+    if (classes.contains('avatar-speaking')) return 'Chat_Speak';
+    if (classes.contains('avatar-listening')) return 'Chat_Listen';
+    if (classes.contains('avatar-is-reading')) return 'Chat_Read';
+    if (stage.matches('.avatar-thinking,.avatar-is-working,.avatar-is-searching')) return 'Chat_Think';
+    if (performance.now() < waveUntil || classes.contains('avatar-is-happy')) return 'Chat_Wave';
+    return 'Idle';
+  }
+  stage.addEventListener('click', () => {
+    if (current?.interactive && !motion.matches) {
+      waveUntil = performance.now() + 2000;
+      refresh();
+    }
+  });
   function announce(active) {
     if (document.body.classList.contains('eva-model-portrait') === active) return;
     document.body.classList.toggle('eva-model-portrait', active);
@@ -74,10 +90,11 @@
       const idle = animations.find(clip=>/idle|breath|neutral|standing/i.test(clip.name))
         || animations.find(clip=>!/(?:attack|death|jump|fall|walk|run|fight|talk|speak)/i.test(clip.name));
       const talk = animations.find(clip=>/talk|speak|speech/i.test(clip.name)) || idle;
-      if (idle || talk) mixer = new THREE.AnimationMixer(model);
+      const chatClips = new Map(animations.filter(c => c.name.startsWith('Chat_')).map(c => [c.name, c]));
+      if (idle || talk || chatClips.size) mixer = new THREE.AnimationMixer(model);
       let action = null, width = 0, height = 0;
       const result = {
-        id, canvas, kind:'webgl', animated:!!mixer, dispose,
+        id, canvas, kind:'webgl', animated:!!mixer, interactive:chatClips.has('Chat_Wave'), dispose,
         draw(delta) {
           const dims = size();
           if (width !== dims.width || height !== dims.height) {
@@ -85,7 +102,8 @@
             camera.aspect = width/height;
             camera.updateProjectionMatrix(); renderer.setSize(width,height,false);
           }
-          const clip = motion.matches ? idle : stage.classList.contains('avatar-speaking') ? talk : idle;
+          const state = chatState();
+          const clip = motion.matches ? idle : chatClips.get(state) || (state === 'Chat_Speak' ? talk : idle);
           const next = clip && mixer.clipAction(clip);
           if (next !== action) {
             if (action && next && !motion.matches) next.reset().play().crossFadeFrom(action,.22,false);

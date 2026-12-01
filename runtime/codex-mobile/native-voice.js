@@ -1,10 +1,10 @@
 'use strict';
-// Native Android fallback for WebViews without the Web Speech recognition API.
-if(window.NativeVoice&&!window.SpeechRecognition&&!window.webkitSpeechRecognition){
+// Prefer the app bridge even when WebView exposes a browser speech constructor.
+if(typeof window.NativeVoice?.startRecognition==='function' && typeof window.NativeVoice.stopRecognition==='function'){
   let active=null;
   window.__nativeRecognitionResult=(text,isFinal)=>{if(!active||typeof text!=='string')return;const alternative={transcript:text};const result=[alternative];result.isFinal=!!isFinal;if(active.onresult)active.onresult({resultIndex:0,results:[result]})};
   window.__nativeRecognitionFinish=error=>{const current=active;if(!current)return;active=null;if(error&&current.onerror)current.onerror({error});if(current.onend)current.onend()};
-  window.SpeechRecognition=class{constructor(){this.lang='ru-RU';this.interimResults=false;this.continuous=false}start(){if(active)throw new Error('Микрофон уже используется');active=this;try{window.NativeVoice.startRecognition(this.lang)}catch(e){active=null;throw e}}stop(){if(active===this)window.NativeVoice.stopRecognition()}};
+  window.EvaNativeRecognition=class{constructor(){this.lang='ru-RU';this.interimResults=false;this.continuous=false}start(){if(active)throw new Error('Микрофон уже используется');active=this;try{window.NativeVoice.startRecognition(this.lang)}catch(e){active=null;throw e}}stop(){if(active===this)window.NativeVoice.stopRecognition()}};
 }
 // Android's speech service is used directly inside the installed app.
 if(window.NativeVoice){
