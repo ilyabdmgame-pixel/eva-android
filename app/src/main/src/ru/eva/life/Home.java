@@ -382,9 +382,7 @@ public final class Home extends Activity {
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
         if(web==null)return;
-        if(focused&&homeActive){
-            web.evaluateJavascript("window.setHomeActive?.(true,true)",null);
-        }else if(!focused){
+        if(!focused){
             web.evaluateJavascript("window.cancelHomeInput?.()",null);
         }
     }

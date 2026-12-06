@@ -323,6 +323,7 @@ final class PetOverlay {
                     imeInset=insets.isVisible(android.view.WindowInsets.Type.ime());
                     updateImeInteraction(imeInset||EvaAccessibility.petImeVisible());
                 }
+                if(Build.VERSION.SDK_INT>=29)configurationChanged();
                 return insets;
             });
             windows.addView(sprite,layout);
@@ -456,7 +457,9 @@ final class PetOverlay {
             android.graphics.Insets insets=metrics.getWindowInsets().getInsets(
                 WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
             width=bounds.width()-insets.left-insets.right;
-            height=bounds.height()-insets.top-insets.bottom;
+            int gestureBottom=metrics.getWindowInsets()
+                .getInsetsIgnoringVisibility(WindowInsets.Type.mandatorySystemGestures()).bottom;
+            height=bounds.height()-insets.top-Math.max(insets.bottom,gestureBottom);
             contentOriginX=bounds.left+insets.left;
             contentOriginY=bounds.top+insets.top;
             originReady=true;
@@ -465,6 +468,12 @@ final class PetOverlay {
             windows.getDefaultDisplay().getSize(size);
             width=size.x;
             height=size.y;
+            if(Build.VERSION.SDK_INT==29){
+                Point real=new Point();
+                windows.getDefaultDisplay().getRealSize(real);
+                WindowInsets root=sprite.getRootWindowInsets();
+                if(root!=null)height=Math.min(height,real.y-root.getMandatorySystemGestureInsets().bottom-contentOriginY);
+            }
         }
         worldWidth=width;
         worldHeight=height;
@@ -2450,8 +2459,19 @@ final class PetOverlay {
             fingerY=event.getRawY()+(event.getY(index)-event.getY())-rawOriginY;
         }
 
+        private boolean composerTap;
         @Override public boolean onTouchEvent(MotionEvent e) {
-            if(composerVisible)return e.getActionMasked()!=MotionEvent.ACTION_UP||performClick();
+            if(composerVisible){
+                int action=e.getActionMasked();
+                if(action==MotionEvent.ACTION_DOWN){
+                    composerTap=true;
+                    downX=e.getRawX();downY=e.getRawY();
+                }
+                if(action==MotionEvent.ACTION_POINTER_DOWN||action==MotionEvent.ACTION_CANCEL||
+                    Math.hypot(e.getRawX()-downX,e.getRawY()-downY)>slop)composerTap=false;
+                if(action==MotionEvent.ACTION_UP&&composerTap){composerTap=false;performClick();}
+                return true;
+            }
             switch(e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     lastPetTouch=SystemClock.uptimeMillis();
