@@ -50,6 +50,20 @@
             </intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/eva_accessibility" />
         </service>
+        <activity android:name="ru.eva.envtest.PrototypeActivity" android:exported="false" />
+        <activity android:name="ru.eva.envtest.ReceiveMaterial" android:label="Обсудить с Евой" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <action android:name="android.intent.action.SEND_MULTIPLE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="*/*"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+            </intent-filter>
+        </activity>
         <activity android:name="ru.eva.envtest.MainActivity" android:theme="@style/EvaWindow" android:exported="true" android:launchMode="singleTop" android:configChanges="keyboardHidden|orientation|screenSize" android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

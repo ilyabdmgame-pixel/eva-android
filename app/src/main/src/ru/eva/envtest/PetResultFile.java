@@ -31,6 +31,15 @@ public final class PetResultFile extends ContentProvider {
         open.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         context.startActivity(Intent.createChooser(open,"Открыть результат"));
     }
+    static void share(Context context,String name)throws FileNotFoundException{
+        File file=result(name);
+        Uri uri=new Uri.Builder().scheme("content").authority(context.getPackageName()+".petresult")
+            .appendPath(file.getAbsolutePath()).build();
+        Intent send=new Intent(Intent.ACTION_SEND).setType(mime(file)).putExtra(Intent.EXTRA_STREAM,uri);
+        send.setClipData(ClipData.newRawUri(file.getName(),uri));
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        context.startActivity(Intent.createChooser(send,"Поделиться файлом"));
+    }
     private File file(Uri uri)throws FileNotFoundException{
         if(uri.getPathSegments().size()!=1)throw new FileNotFoundException();
         return result(uri.getLastPathSegment());

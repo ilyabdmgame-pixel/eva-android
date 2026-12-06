@@ -202,6 +202,12 @@ public final class Home extends Activity {
         @JavascriptInterface public String worldTake(){return TownWorld.take();}
         @JavascriptInterface public void worldResult(String result){TownWorld.report(result);}
         @JavascriptInterface public void town(String raw){runOnUiThread(()->chat.request(raw));}
+        @JavascriptInterface public String resumeChatLabel(){
+            return getSharedPreferences("eva-resume",0).getString("label","");
+        }
+        @JavascriptInterface public void resumeLastChat(){
+            launch(new Intent(Home.this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        }
         @JavascriptInterface public void openRoomChat(boolean indicator){
             launch(new Intent(Home.this,MainActivity.class).putExtra(MainActivity.ROOM_CHAT,indicator)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));

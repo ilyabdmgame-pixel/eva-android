@@ -47,6 +47,7 @@ public final class MainActivity extends Activity implements CodexService.Listene
   private static final int CHAT_SURFACE=0xff10141c;
   private LinearLayout chatCover;
   private boolean assistantVoice=false, petChat=false, resumed=false, pendingPetPermission=false;
+  private boolean capturingMaterial;
   private boolean petComposerDetails;
   private Rect petAnchor;
   private final Rect petVisibleFrame=new Rect();
@@ -193,6 +194,7 @@ public final class MainActivity extends Activity implements CodexService.Listene
         ");document.body.classList.toggle('eva-pet-compose',"+usesSmallComposer()+
         ");document.body.classList.toggle('eva-pet-compose-details',"+(usesSmallComposer()&&petComposerDetails)+
         ");window.evaPetComposer?.("+usesSmallComposer()+", "+themed+");window.evaPetWorkCards?.("+petChat+")",null);
+    web.evaluateJavascript("window.evaRefreshMaterials?.()",null);
     if(assistantPending){assistantPending=false;web.evaluateJavascript("window.evaStartAssistant?.()",null);}
     if(pendingRoomChat!=0){
       web.evaluateJavascript("window.evaOpenRoomChat?.("+(pendingRoomChat==2)+")",null);
@@ -304,7 +306,10 @@ public final class MainActivity extends Activity implements CodexService.Listene
     setContentView(content);web.loadUrl(url);
   }
   @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){super.onRequestPermissionsResult(request,permissions,results);if(request==105){if(phoneId==null)return;if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)performPhone();else{String id=phoneId;phoneId=null;phoneReply(id,null,"Android не предоставил разрешение");}return;}if(request==MIC){boolean allowed=results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED;if(wakeStartPending){wakeStartPending=false;if(allowed)EvaVoiceService.setEnabled(this,true);else getSharedPreferences("eva_wake",0).edit().putString("status","Нет разрешения на микрофон").apply();}if(pendingMic!=null){if(allowed)pendingMic.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});else pendingMic.deny();pendingMic=null;}if(nativeStartPending){nativeStartPending=false;if(allowed)startNativeRecognition();else sendRecognitionFinish("not-allowed");}}}
-  @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==106){String id=photoId;photoId=null;if(id==null)return;if(result!=RESULT_OK||data==null||data.getExtras()==null){phoneReply(id,null,"Снимок отменён или не получен");return;}Object image=data.getExtras().get("data");if(!(image instanceof android.graphics.Bitmap)){phoneReply(id,null,"Приложение камеры не вернуло снимок");return;}try{ByteArrayOutputStream bytes=new ByteArrayOutputStream();((android.graphics.Bitmap)image).compress(android.graphics.Bitmap.CompressFormat.JPEG,90,bytes);phoneReply(id,Base64.encodeToString(bytes.toByteArray(),Base64.NO_WRAP),null);}catch(Exception e){phoneReply(id,null,"Не удалось сохранить снимок");}return;}if(request!=FILES||fileCallback==null)return;ValueCallback<Uri[]> callback=fileCallback;fileCallback=null;
+  @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==107){
+      if(result==RESULT_OK&&data!=null)runJs("window.evaSelectedVersion?.("+data.getIntExtra("index",0)+")");
+      return;
+    }if(request==106){String id=photoId;photoId=null;if(id==null)return;if(result!=RESULT_OK||data==null||data.getExtras()==null){phoneReply(id,null,"Снимок отменён или не получен");return;}Object image=data.getExtras().get("data");if(!(image instanceof android.graphics.Bitmap)){phoneReply(id,null,"Приложение камеры не вернуло снимок");return;}try{ByteArrayOutputStream bytes=new ByteArrayOutputStream();((android.graphics.Bitmap)image).compress(android.graphics.Bitmap.CompressFormat.JPEG,90,bytes);phoneReply(id,Base64.encodeToString(bytes.toByteArray(),Base64.NO_WRAP),null);}catch(Exception e){phoneReply(id,null,"Не удалось сохранить снимок");}return;}if(request!=FILES||fileCallback==null)return;ValueCallback<Uri[]> callback=fileCallback;fileCallback=null;
     callback.onReceiveValue(result==RESULT_OK?EvaDocumentPicker.result(data,fileMultiple):null);}
   private void runJs(String js){if(web!=null)web.post(()->{if(web!=null)web.evaluateJavascript(js,null);});}
   private void sendRecognitionResult(Bundle results,boolean finalResult){if(results==null)return;ArrayList<String> lines=results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);if(lines!=null&&!lines.isEmpty())runJs("window.__nativeRecognitionResult&&window.__nativeRecognitionResult("+JSONObject.quote(lines.get(0))+","+(finalResult?"true":"false")+")");}
@@ -460,6 +465,61 @@ public final class MainActivity extends Activity implements CodexService.Listene
     finish();
   }
   public final class EvaBridge {
+    @JavascriptInterface public void captureForDiscussion(){runOnUiThread(()->{
+      if(!resumed||!petComposer()||capturingMaterial)return;
+      capturingMaterial=true;
+      android.view.WindowManager.LayoutParams layout=getWindow().getAttributes();
+      float previous=layout.alpha;layout.alpha=0f;getWindow().setAttributes(layout);
+      Runnable restore=()->{
+        capturingMaterial=false;
+        android.view.WindowManager.LayoutParams current=getWindow().getAttributes();
+        current.alpha=previous;getWindow().setAttributes(current);
+      };
+      getWindow().getDecorView().postDelayed(()->{
+        if(!resumed){restore.run();return;}
+        try{
+          EvaAccessibility.screenshot(MainActivity.this,(image,error)->runOnUiThread(()->{
+            restore.run();
+            if(error!=null){Toast.makeText(MainActivity.this,error,Toast.LENGTH_LONG).show();return;}
+            if(!resumed)return;
+            try{
+              java.io.File dir=new java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOCUMENTS),"Codex");
+              if(!dir.isDirectory()&&!dir.mkdirs())throw new java.io.IOException();
+              java.io.File file=java.io.File.createTempFile("screen-",".jpg",dir);
+              try(java.io.OutputStream stream=new java.io.FileOutputStream(file)){stream.write(Base64.decode(image,Base64.DEFAULT));}
+              String path="/sdcard/Documents/Codex/"+file.getName();
+              runJs("window.evaDiscussScreen?.("+JSONObject.quote(path)+")");
+            }catch(Exception e){Toast.makeText(MainActivity.this,"Не удалось сохранить снимок",Toast.LENGTH_LONG).show();}
+          }));
+        }catch(Exception e){restore.run();Toast.makeText(MainActivity.this,e.getMessage(),Toast.LENGTH_LONG).show();}
+      },250);
+    });}
+    @JavascriptInterface public void previewVersions(String source){runOnUiThread(()->{
+      if(!resumed||source.length()>180000)return;
+      try{
+        org.json.JSONArray items=new org.json.JSONArray(source);
+        ArrayList<String> versions=new ArrayList<>();
+        for(int i=0;i<Math.min(2,items.length());i++)versions.add(items.getString(i));
+        if(!versions.isEmpty())startActivityForResult(new Intent(MainActivity.this,PrototypeActivity.class).putStringArrayListExtra("versions",versions),107);
+      }catch(org.json.JSONException e){Toast.makeText(MainActivity.this,"Не удалось открыть прототип",Toast.LENGTH_SHORT).show();}
+    });}
+    @JavascriptInterface public void rememberChatLabel(String label){
+      if(label!=null&&label.length()<=100)getSharedPreferences("eva-resume",0).edit().putString("label",label).apply();
+    }
+    @JavascriptInterface public String incomingMaterials(){return ReceiveMaterial.pending(MainActivity.this);}
+    @JavascriptInterface public void dismissMaterial(String id){ReceiveMaterial.remove(MainActivity.this,id);}
+    @JavascriptInterface public void shareMaterial(String path){runOnUiThread(()->{
+      if(!resumed)return;
+      try{PetResultFile.share(MainActivity.this,path);}catch(Exception e){Toast.makeText(MainActivity.this,"Не удалось передать файл",Toast.LENGTH_SHORT).show();}
+    });}
+    @JavascriptInterface public void shareAnswer(String text){runOnUiThread(()->{
+      if(!resumed||text==null||text.isEmpty()||text.length()>100000)return;
+      startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,text),"Поделиться ответом"));
+    });}
+    @JavascriptInterface public void openMaterial(String path){runOnUiThread(()->{
+      if(!resumed)return;
+      try{PetResultFile.view(MainActivity.this,path);}catch(Exception e){Toast.makeText(MainActivity.this,"Не удалось открыть файл",Toast.LENGTH_SHORT).show();}
+    });}
     @JavascriptInterface public String presenceProfile(){return EvaPresence.webProfile(MainActivity.this);}
     @JavascriptInterface public void openHome(){
       runOnUiThread(()->{if(Home.enabled(MainActivity.this))Home.openDefaultHome(MainActivity.this);});
@@ -550,6 +610,14 @@ public final class MainActivity extends Activity implements CodexService.Listene
   }
   @Override protected void onDestroy(){if(assistantVoice||petChat)EvaVoiceService.setChatActive(false);if(service!=null)service.detach(this);if(bound)unbindService(connection);if(nativeTts!=null){nativeTts.shutdown();nativeTts=null;}if(recognizer!=null){recognizer.destroy();recognizer=null;}discardChatView();super.onDestroy();}
   @Override public void onBackPressed(){
+    if(pageReady&&web!=null){
+      WebView current=web;
+      current.evaluateJavascript("window.evaCloseMaterials?.() === true",handled->{
+        if(current==web&&!"true".equals(handled))continueBack();
+      });
+    }else continueBack();
+  }
+  private void continueBack(){
     if(petChat&&pageReady&&web!=null){
       WebView current=web;
       current.evaluateJavascript("window.evaPetGameBack?.() === true",handled->{

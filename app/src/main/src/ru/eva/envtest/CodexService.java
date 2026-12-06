@@ -148,7 +148,7 @@ public final class CodexService extends Service {
   if(current)return;
   if(!root.isDirectory()&&!root.mkdirs())throw new IOException("Не удалось создать каталог среды");
   report(status);
-  unpack(asset,root,version);
+  if(!"eva-runtime.pack".equals(asset)||!ChatUiDelta.install(getAssets(),root,marker,version))unpack(asset,root,version);
   if("eva-runtime.pack".equals(asset)){
    try(InputStream replaced=getAssets().open("eva-replaced-portraits.tsv")){
     RuntimePortraits.removeReplaced(root,replaced);

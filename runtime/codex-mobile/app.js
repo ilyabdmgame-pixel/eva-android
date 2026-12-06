@@ -57,7 +57,7 @@ function renderMessageImage(el,text){
 }
 let renderingHistory=false,threadSwitching=false,threadSwitchSequence=0,pendingOpenThread=null;
 
-function canLeaveChat(replaceOpen=false){return !queued.length&&!steering&&!savingDraft&&(!threadSwitching||(replaceOpen&&pendingOpenThread!==null))&&!pendingUploads.size&&!attachments.length&&!$('input').value.trim()&&$('approval').hidden&&(!busy||activeGroups.has(thread)||!!(thread&&turn&&!externalController&&!journalEnabled))}
+function canLeaveChat(replaceOpen=false,keepComposer=false){return !queued.length&&!steering&&!savingDraft&&(!threadSwitching||(replaceOpen&&pendingOpenThread!==null))&&!pendingUploads.size&&((keepComposer&&thread)||(!attachments.length&&!$('input').value.trim()))&&$('approval').hidden&&(!busy||activeGroups.has(thread)||!!(thread&&turn&&!externalController&&!journalEnabled))}
 function detachCurrentChat(){resetAvatarReaction();if(busy&&activeGroups.has(thread)){setBusy(false);externalController=null}else if(busy&&thread&&turn){runningThreads.set(thread,turn);setBusy(false);turn=null;interruptingTurn=null;interruptPending=false}if(voiceIsAudible||convoSpeaking){stopVoice();convoSpeaking=false;updateAvatar()}agent=null}
 function requestOwner(m){const direct=m.params?.threadId||m.params?.thread_id;if(typeof direct==='string'&&direct)return direct;const turnId=m.params?.turnId||m.params?.turn_id;if(turnId){for(const [id,t] of runningThreads)if(t===turnId)return id;if(turn===turnId)return thread}return null}
 function renderPendingRequest(){const box=$('approval');box.hidden=true;box.classList.remove('questionnaire');box.replaceChildren();for(const entry of pendingThreadRequests.values()){if(entry.owner!==thread)continue;if(entry.message.method==='item/tool/requestUserInput')requestUserInput(entry.message);else request(entry.message);break}}
@@ -96,6 +96,24 @@ function updateWorkIndicator(){const waiting=!$('approval').hidden;const label=w
 new MutationObserver(updateWorkIndicator).observe($('status'),{childList:true,characterData:true,subtree:true});new MutationObserver(updateWorkIndicator).observe($('approval'),{attributes:true,attributeFilter:['hidden']});updateWorkIndicator();
 function history(t){renderingHistory=true;try{const fragment=document.createDocumentFragment();for(const turn of t.turns||[])for(const item of turn.items||[]){if(item.type==='userMessage')message((item.content||[]).map(x=>x.type==='localImage'&&x.path?'![Фото]('+x.path+')':x.text||x.path||'').filter(Boolean).join('\n'),'user',fragment);else if(item.type==='agentMessage')message(item.text||'','agent',fragment)}agent=null;$('messages').replaceChildren(fragment)}finally{renderingHistory=false;const box=$('messages');box.scrollTop=box.scrollHeight}}
 async function resumeOrReadEmpty(id){try{return await rpc('thread/resume',{threadId:id},true)}catch(err){if(!/no rollout found for thread id|list_turns is not supported yet/i.test(String(err.message||err)))throw err;const result=await rpc('thread/read',{threadId:id}),t=result?.thread;if(!t||t.id!==id||t.status?.type!=='idle'||t.preview||!Array.isArray(t.turns)||t.turns.length)throw err;return result}}
+const chatViews=new Map();
+function rememberChatView(){
+ if(!thread)return;
+ const box=$('messages');
+ chatViews.set(thread,{text:$('input').value,files:attachments.slice(),draftId:recoveredDraftId,serverDraft:recoveredServerDraft,
+  fromBottom:box.scrollHeight-box.clientHeight-box.scrollTop,materials:document.body.classList.contains('materials-visible')});
+}
+function resumeChatView(id){
+ const view=chatViews.get(id),input=$('input');
+ input.value=view?.text||'';attachments=view?.files.slice()||[];
+ recoveredDraftId=view?.draftId||null;recoveredServerDraft=!!view?.serverDraft;
+ renderAttachmentChips();input.dispatchEvent(new Event('input'));
+ if(view)requestAnimationFrame(()=>{
+  if(thread!==id)return;
+  const box=$('messages');box.scrollTop=box.scrollHeight-box.clientHeight-view.fromBottom;
+  if(view.materials)window.evaShowMaterials?.();
+ });
+}
 async function openThread(id){
  const status=$('thread-status');
  if(id===thread){
@@ -110,7 +128,7 @@ async function openThread(id){
   updateWorkIndicator();
   return;
  }
- if(!canLeaveChat(true)){
+ if(!canLeaveChat(true,true)){
   status.textContent='Сначала сохраните текст, завершите отправку или ответьте на запрос';
   return;
  }
@@ -124,10 +142,12 @@ async function openThread(id){
   const local=id.startsWith('local:');
   const result=local?null:await resumeOrReadEmpty(id);
   if(seq!==threadSwitchSequence)return;
-  if(!canLeaveChat(true)){
+  if(!canLeaveChat(true,true)){
    status.textContent='Переключение отложено: сохраните текст или ответьте на запрос';
    return;
   }
+  rememberChatView();
+  window.evaCloseMaterials?.();
   detachCurrentChat();
   thread=id;
   turn=null;
@@ -137,6 +157,7 @@ async function openThread(id){
    if(local)clear();
    else history(result.thread);
   }
+  resumeChatView(id);
   if(local)localStorage.setItem('eva-local-last',id);
   const active=result?.thread.turns?.find(t=>t.status==='inProgress');
   if(active||runningThreads.has(id)){
@@ -359,7 +380,7 @@ $('form').onsubmit=event=>{
 };
 function showOutgoingMessage(item){
  const files=item.files;
- const names=files.map(file=>file.image?'!['+file.name+']('+file.path+')':file.name);
+ const names=files.map(file=>file.image?'!['+file.name+']('+file.path+')':'['+file.name+']('+file.path+')');
  return message((item.txt||'Файлы')+(files.length?'\n📎 '+names.join('\n'):''),'user');
 }
 function queueMessage(item,label,first=false){
@@ -371,7 +392,7 @@ function newDraftId(){
  return crypto.randomUUID?crypto.randomUUID():
   Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');
 }
-function renderAttachmentChips(){const box=$('attachments');box.replaceChildren();const make=(name,size,state,onRemove)=>{const chip=document.createElement('span');chip.className='attachment-chip';const text=document.createElement('span');text.className='attachment-name';text.textContent=(state?'Загрузка: ':'')+name+(Number.isFinite(size)?' · '+(size<1024*1024?Math.max(1,Math.round(size/1024))+' КБ':(size/1048576).toFixed(1)+' МБ'):'');text.title=name;const remove=document.createElement('button');remove.type='button';remove.innerHTML=uiIcon('close');remove.setAttribute('aria-label',(state?'Отменить загрузку ':'Убрать вложение ')+name);remove.onclick=onRemove;chip.append(text,remove);box.append(chip)};for(const f of attachments)make(f.name,f.size,false,()=>{attachments=attachments.filter(a=>a.path!==f.path);renderAttachmentChips()});for(const [id,f] of pendingUploads)make(f.name,f.size,true,()=>{pendingUploads.delete(id);f.controller.abort();renderAttachmentChips()});updateComposerActions();box.setAttribute('aria-label',pendingUploads.size?'Файлы загружаются':'Прикреплённые файлы')}
+function renderAttachmentChips(){const box=$('attachments');box.replaceChildren();const make=(name,size,state,onRemove,attachedFile)=>{const chip=document.createElement('span');chip.className='attachment-chip';const text=document.createElement('span');text.className='attachment-name';text.textContent=(state?'Загрузка: ':'')+name+(Number.isFinite(size)?' · '+(size<1024*1024?Math.max(1,Math.round(size/1024))+' КБ':(size/1048576).toFixed(1)+' МБ'):'');text.title=name;const remove=document.createElement('button');remove.type='button';remove.innerHTML=uiIcon('close');remove.setAttribute('aria-label',(state?'Отменить загрузку ':'Убрать вложение ')+name);remove.onclick=onRemove;if(!state){const file=attachedFile;if(file?.image&&imagePathAllowed(file.path)){const thumb=document.createElement('img');thumb.alt='Предпросмотр '+file.name;thumb.width=40;thumb.height=40;thumb.src='/chat-image?token='+encodeURIComponent(token)+'&path='+encodeURIComponent(file.path);const preview=document.createElement('button');preview.type='button';preview.append(thumb);preview.onclick=()=>window.evaPreviewAttachment?.(file);chip.append(preview)}}chip.append(text,remove);box.append(chip)};for(const f of attachments)make(f.name,f.size,false,()=>{attachments=attachments.filter(a=>a.path!==f.path);renderAttachmentChips()},f);for(const [id,f] of pendingUploads)make(f.name,f.size,true,()=>{pendingUploads.delete(id);f.controller.abort();renderAttachmentChips()});updateComposerActions();box.setAttribute('aria-label',pendingUploads.size?'Файлы загружаются':'Прикреплённые файлы')}
 
 const savedDraftRows=new Map();let savedDraftPanel=null,savedDraftSummary=null,savedDraftList=null;
 function showSavedDrafts(drafts){
@@ -1290,3 +1311,142 @@ async function followTownChat(){
 }
 window.addEventListener('focus',followTownChat);document.addEventListener('visibilitychange',followTownChat);
 setInterval(()=>{if(!document.hidden)followTownChat()},2200);
+
+// Chat materials and the Android share inbox.
+(() => {
+ const panel=document.createElement('section');
+ panel.id='material-panel';panel.hidden=true;panel.setAttribute('aria-label','Материалы');
+ const title=document.createElement('h2'),list=document.createElement('div'),bar=document.createElement('header');
+ title.textContent='Материалы';
+ function button(label,action){
+  const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=action;return b;
+ }
+ const open=button('Материалы',()=>{sidebar.hidden=true;show();});
+ open.id='materials-open';
+ $('new').after(open);
+ function close(){panel.hidden=true;document.body.classList.remove('materials-visible');list.replaceChildren();}
+ bar.append(title,button('Закрыть',close));panel.append(bar,list);document.body.append(panel);
+ let owner=null,previewThread=null;
+ function draft(text,files=[]){
+  if(threadSwitching||savingDraft||attachments.length+pendingUploads.size+files.length>20){
+   message('Дождись открытия чата или освободи место для вложений.');return false;
+  }
+  const input=$('input');
+  if(text)input.value+=(input.value?'\n':'')+text;
+  attachments.push(...files.filter(f=>!attachments.some(old=>old.path===f.path)));renderAttachmentChips();input.dispatchEvent(new Event('input'));
+  close();input.focus();return true;
+ }
+ function incoming(){return JSON.parse(window.EvaApp?.incomingMaterials?.()||'[]');}
+ function show(){
+  owner=thread;panel.hidden=false;document.body.classList.add('materials-visible');list.replaceChildren();
+  for(const entry of incoming()){
+   const row=document.createElement('article'),label=document.createElement('p');
+   label.textContent=[entry.text,...entry.files.map(f=>f.name)].filter(Boolean).join(' · ');
+   row.append(label,button('В сообщение',()=>{if(draft(entry.text,entry.files))window.EvaApp.dismissMaterial(entry.id);}),
+    button('Убрать',()=>{window.EvaApp.dismissMaterial(entry.id);show();}));list.append(row);
+  }
+  if(document.body.classList.contains('eva-pet-compose')&&window.EvaApp?.captureForDiscussion)
+   list.append(button('Обсудить экран под Евой',()=>window.EvaApp.captureForDiscussion()));
+  const last=[...$('messages').querySelectorAll('.agent')].pop();
+  if(last&&window.EvaApp?.shareAnswer)list.append(button('Поделиться последним ответом',()=>window.EvaApp.shareAnswer(last.dataset.rawText||last.textContent)));
+  const versions=[],pictures=[];
+  for(const bubble of [...$('messages').querySelectorAll('.message')].reverse()){
+   const text=bubble.dataset.rawText||bubble.textContent;
+   if(bubble.classList.contains('agent')){
+    const blocks=[];
+    for(const m of text.matchAll(/```html\s*\n([\s\S]*?)```/gi))blocks.push(m[1]);
+    versions.push(...blocks.reverse());
+   }
+   const paths=new Map();
+   for(const m of text.matchAll(/!?\[([^\]\n]*)\]\((\/(?:sdcard\/Documents\/Codex|root\/\.codex\/generated_images)\/[^)\n]+)\)/g))paths.set(m[2],m[1]);
+   for(const line of text.split('\n'))if(line.startsWith('/sdcard/Documents/Codex/'))paths.set(line,paths.get(line)||'');
+   for(const [path,name] of paths){
+    const row=document.createElement('article'),label=document.createElement('strong');
+    label.textContent=name||path.split('/').pop();row.append(label);
+    if(imagePathAllowed(path)){
+     const img=document.createElement('img');img.loading='lazy';img.alt=label.textContent;
+     img.src='/chat-image?token='+encodeURIComponent(token)+'&path='+encodeURIComponent(path);
+     if(!pictures.some(p=>p.path===path))pictures.push({path,name:label.textContent,src:img.src});
+     const mark=button('Указать место',()=>selectPoint(img,path,label.textContent));
+     row.append(img,mark);
+    }
+    if(path.startsWith('/sdcard/')&&window.EvaApp?.openMaterial)row.append(button('Открыть в…',()=>window.EvaApp.openMaterial(path)));
+    if(path.startsWith('/sdcard/')&&window.EvaApp?.shareMaterial)row.append(button('Поделиться',()=>window.EvaApp.shareMaterial(path)));
+    row.append(button('К сообщению',()=>{close();bubble.scrollIntoView({block:'center'});bubble.focus({preventScroll:true});}));list.append(row);
+   }
+  }
+  if(pictures.length>=2)list.prepend(button('Сравнить фото',()=>{
+   list.replaceChildren(button('К материалам',show));
+   const image=document.createElement('img'),which=document.createElement('p');
+   image.className='material-mark-image';
+   function selectPhoto(pic){image.src=pic.src;image.alt=pic.name;which.textContent=pic.name;}
+   const choices=pictures.map(pic=>button(pic.name,()=>selectPhoto(pic)));
+   list.append(which,image,...choices);selectPhoto(pictures[0]);
+  }));
+  if(versions.length&&window.EvaApp?.previewVersions){
+   const pair=versions.slice(0,2).reverse(),json=JSON.stringify(pair);
+   list.prepend(button(pair.length===2?'Сравнить прототипы А / Б':'Открыть прототип',()=>{
+    if(json.length>180000){message('Прототип слишком велик для предпросмотра');return;}
+    previewThread=thread;window.EvaApp.previewVersions(json);
+   }));
+  }
+  if(!list.childElementCount)list.textContent='В этом разговоре пока нет материалов.';
+ }
+ function selectPoint(img,path,name){
+  list.replaceChildren();const info=document.createElement('p');
+  info.textContent='Коснись места или протяни от угла до угла нужной области';
+  const picture=img.cloneNode();picture.className='material-mark-image';
+  picture.style.touchAction='none';
+  let start=null;
+  function point(e){
+   const rect=picture.getBoundingClientRect();
+   const percent=v=>Math.max(0,Math.min(100,Math.round(v*100)));
+   return [percent((e.clientX-rect.left)/rect.width),percent((e.clientY-rect.top)/rect.height)];
+  }
+  picture.onpointerdown=e=>{start=point(e);picture.setPointerCapture(e.pointerId);};
+  picture.onpointercancel=()=>{start=null;};
+  picture.onpointerup=e=>{
+   if(!start)return;
+   const [x,y]=point(e),[sx,sy]=start;start=null;
+   const region=Math.abs(x-sx)+Math.abs(y-sy)>4;
+   const where=region?'область от ('+Math.min(sx,x)+'%, '+Math.min(sy,y)+'%) до ('+Math.max(sx,x)+'%, '+Math.max(sy,y)+'%)':'точка '+x+'% слева, '+y+'% сверху';
+   draft('На фото «'+name+'» — '+where+' от верхнего левого угла. ',[{path,name,image:true}]);
+  };
+  list.append(button('К материалам',show),info,picture,
+   button('Обсудить целиком',()=>draft('',[{path,name,image:true}])),
+   button('Сделать два варианта',()=>draft('Сделай два самостоятельных интерактивных варианта по этому изображению. Верни каждый в отдельном блоке html, без внешних ресурсов. Моя правка: ',[{path,name,image:true}])));
+ }
+ window.evaPreviewAttachment=file=>{
+  show();const img=document.createElement('img');img.className='material-mark-image';
+  img.alt=file.name;img.src='/chat-image?token='+encodeURIComponent(token)+'&path='+encodeURIComponent(file.path);
+  list.replaceChildren(img,button('Вернуться к сообщению',close));
+ };
+ window.evaDiscussScreen=path=>{
+  show();const img=document.createElement('img');
+  img.src='/chat-image?token='+encodeURIComponent(token)+'&path='+encodeURIComponent(path);
+  selectPoint(img,path,'Снимок экрана');
+ };
+ function updateHomeCard(){
+  if(!thread)return;
+  const state=!$('approval').hidden?'нужен ответ':busy?'работаю':'продолжить';
+  const chat=thread===localStorage.getItem('eva-work-thread-id')?'Рабочий чат':'Ева';
+  window.EvaApp?.rememberChatLabel?.(chat+' · '+state);
+ }
+ new MutationObserver(updateHomeCard).observe($('status'),{childList:true,subtree:true,characterData:true});
+ new MutationObserver(updateHomeCard).observe($('approval'),{attributes:true,attributeFilter:['hidden']});
+ updateHomeCard();
+ window.evaSelectedVersion=index=>{
+  if(previewThread===thread)draft('В показанной паре прототипов выбираю вариант '+(index===0?'А':'Б')+'. ');
+ };
+ window.evaShowMaterials=show;
+ let lastInbox='';
+ window.evaRefreshMaterials=()=>{
+  const n=incoming().length;open.textContent=n?'Материалы · '+n:'Материалы';
+  if(n&&panel.hidden&&lastInbox!==incoming().map(e=>e.id).sort().join(','))show();
+  lastInbox=incoming().map(e=>e.id).sort().join(',');
+ };
+ new MutationObserver(()=>{if(!panel.hidden&&owner!==thread)close();}).observe($('messages'),{childList:true});
+ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!panel.hidden){e.preventDefault();close();}});
+ window.evaCloseMaterials=()=>{if(panel.hidden)return false;close();return true;};
+ window.evaRefreshMaterials();
+})();
