@@ -124,6 +124,11 @@ final class PetOverlay {
     private int appPolicy=PetAppProfiles.AUTO,appVisits;
     private boolean parked,appHidden,appParkingMove,imePassthrough,imeInset;
     private long nextAppGesture;
+    private boolean dockActivities;
+    private int dockGameIndex;
+    private static final PetPlay.Act[] DOCK_GAMES={
+        PetPlay.Act.BALL_SPIN,PetPlay.Act.CAMERA_REVIEW,PetPlay.Act.PLANE_TEST,PetPlay.Act.LEAF_FAN
+    };
 
     private List<PetWindows.Edge> windowEdges=Collections.emptyList();
     private List<PetHomeMap.Box> windowTerrain=Collections.emptyList();
@@ -933,6 +938,13 @@ final class PetOverlay {
             return;
         }
 
+        if(parked&&dockActivities){
+            if(mode==PetMotion.SEATED_PEEK){
+                if(!packBefore(this::playDockGame))playDockGame();
+            }else displayAppRest();
+            return;
+        }
+
         if(homeRoute!=null&&homeSatAt==0){
             if(homeStep<homeRoute.steps.size()){
                 int pause=PetMotion.beforeRouteStep(homeRoute.steps.get(homeStep).mode);
@@ -1163,9 +1175,10 @@ final class PetOverlay {
                     else if(!parked||(!appParkingMove&&(Math.abs(x-target[0])>dp(4)||Math.abs(y-target[1])>(editing?0:dp(4))))
                         ||appParkingMove&&(target[0]!=targetX||target[1]!=targetY))parkApp(target);
                     else if(!appParkingMove&&afterPacking==null){
-                        if(appNeedsSeat()!=(mode==PetMotion.SEATED_PEEK)){
+                        if(dockActivities!=canDoDockActivities()||
+                            (!dockActivities&&appNeedsSeat()!=(mode==PetMotion.SEATED_PEEK))){
                             if(!packBefore(this::displayAppRest))displayAppRest();
-                        }else if(appNeedsSeat()){
+                        }else if(mode==PetMotion.SEATED_PEEK){
                             updateAppSeatDirection();
                             setSeatChair(pose.mirrored);
                             sprite.invalidate();
@@ -1185,6 +1198,7 @@ final class PetOverlay {
     }
 
     private void interruptAppMotion(){
+        dockActivities=false;
         resetChair();
         handler.removeCallbacks(next);
         choreographer.removeFrameCallback(tick);
@@ -1247,8 +1261,28 @@ final class PetOverlay {
         return editingInApp()||watchingPlayer()||appPolicy==PetAppProfiles.QUIET;
     }
 
+    private boolean canDoDockActivities(){
+        return motionEnabled&&appPolicy==PetAppProfiles.AUTO&&!composerVisible&&!appHidden&&
+            !editingInApp()&&!watchingPlayer()&&!imeInset&&!EvaAccessibility.petImeVisible();
+    }
+
+    private void playDockGame(){
+        if(sprite==null||!parked||touched||composerVisible||appHidden)return;
+        if(!canDoDockActivities()){displayAppRest();return;}
+        PetPlay.Act act=DOCK_GAMES[dockGameIndex];
+        dockGameIndex=(dockGameIndex+1)%DOCK_GAMES.length;
+        startAct(act,x>maxX/2,false);
+    }
+
     private void displayAppRest(){
         if(sprite==null)return;
+        choreographer.removeFrameCallback(tick);
+        stopGame();
+        dockActivities=canDoDockActivities();
+        if(dockActivities){
+            seatedRest(x>maxX/2);
+            return;
+        }
         boolean sit=appNeedsSeat();
         mode=sit?PetMotion.SEATED_PEEK:PetMotion.LOOK_AROUND;
         pose.frame=sit?PetMotion.SEAT_SWING:PetMotion.IDLE;
@@ -2390,7 +2424,7 @@ final class PetOverlay {
             boolean staging=mode==PetMotion.SEATED_PEEK&&!touched&&
                 (afterPacking!=null||chair.deployed&&phase<1);
             boolean viewing=parked&&!appParkingMove&&!touched&&mode==PetMotion.SEATED_PEEK&&watchingPlayer();
-            if(!staging&&parked&&!appParkingMove&&mode==PetMotion.SEATED_PEEK&&motionEnabled&&!viewing&&!editingInApp()){
+            if(!staging&&parked&&!dockActivities&&!appParkingMove&&mode==PetMotion.SEATED_PEEK&&motionEnabled&&!viewing&&!editingInApp()){
                 long swing=(chair.deployed?chair.seatedFor(now):now)%7200;
                 PetMotion.inBetween(pose,PetMotion.SEAT_SWING,PetMotion.GENERATED_FRAMES,
                     (1-(float)Math.cos(2*Math.PI*swing/7200))*4);
@@ -2429,7 +2463,7 @@ final class PetOverlay {
                 canvas.restore();
                 return;
             }
-            if(!touched&&!parked&&!staging&&mode==PetMotion.SEATED_PEEK&&seat.activity!=null){
+            if(!touched&&(!parked||dockActivities)&&!staging&&mode==PetMotion.SEATED_PEEK&&seat.activity!=null){
                 canvas.scale(w/FRAME_WIDTH,h/FRAME_HEIGHT);
                 playArt.seated.draw(canvas,frame.bitmap,area,seat);
                 if(pose.mirrored)canvas.scale(-1f,1f,201,0);
