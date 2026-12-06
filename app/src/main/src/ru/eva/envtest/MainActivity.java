@@ -65,6 +65,15 @@ public final class MainActivity extends Activity implements CodexService.Listene
   private boolean nativeStartPending=false;
   private boolean wakeStartPending=false;
   private boolean editorActive=false;
+  private int petImeHeight;
+  private void updatePetIme(){
+    if(!petComposer()||Build.VERSION.SDK_INT<30)return;
+    int height=getWindowManager().getCurrentWindowMetrics().getWindowInsets()
+        .getInsets(android.view.WindowInsets.Type.ime()).bottom;
+    if(height==petImeHeight)return;
+    petImeHeight=height;
+    enableFullscreen();
+  }
   private int pendingRoomChat;
   private String recognitionLanguage="ru-RU";
   private static final int FILES=102, MIC=103, TERMUX_PERMISSION=104;
@@ -74,7 +83,7 @@ public final class MainActivity extends Activity implements CodexService.Listene
     public void onServiceDisconnected(android.content.ComponentName n){service=null;showWelcome("Связь со средой потеряна");}
   };
   public void changed(){if(service==null)return;if(!service.url.isEmpty()){if(!service.url.equals(loadedUrl)){loadedUrl=service.url;showWeb(loadedUrl);}}else showWelcome(service.status);}
-  @Override public void onCreate(Bundle b){super.onCreate(b);updateLaunchMode(getIntent());if(isAssist(getIntent()))EvaVoiceService.setChatActive(true);enableFullscreen();getWindow().setStatusBarColor(Color.rgb(21,25,35));setupNativeTts();assistantPending=isAssist(getIntent());startBackend();}
+  @Override public void onCreate(Bundle b){super.onCreate(b);updateLaunchMode(getIntent());if(isAssist(getIntent()))EvaVoiceService.setChatActive(true);enableFullscreen();getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(this::updatePetIme);getWindow().setStatusBarColor(Color.rgb(21,25,35));setupNativeTts();assistantPending=isAssist(getIntent());startBackend();}
   private boolean isAssist(Intent i){return Intent.ACTION_ASSIST.equals(i.getAction())||Intent.ACTION_VOICE_COMMAND.equals(i.getAction());}
   private boolean petComposer(){return petChat&&petAnchor!=null;}
   static PetAppPolicy.Presentation petPresentation(){return visibleChats.presentation();}
@@ -91,6 +100,7 @@ public final class MainActivity extends Activity implements CodexService.Listene
     boolean assistant=isAssist(i);
     petChat=PetOverlay.OPEN_CHAT.equals(i.getAction());
     petAnchor=petChat?i.getParcelableExtra(PetOverlay.COMPOSER_ANCHOR):null;
+    petImeHeight=0;
     petComposerDetails=petComposer();
     assistantVoice=assistant;
     assistantPending=assistant;
@@ -107,14 +117,18 @@ public final class MainActivity extends Activity implements CodexService.Listene
       area.set(area.left+insets.left,area.top+insets.top,area.right-insets.right,area.bottom-insets.bottom);
     }
     if(petComposer()){
-      // Anchor to the system's resizable content frame. Measuring the resized
-      // window here and feeding its bottom back into y causes an IME layout loop.
+      // WindowMetrics reports IME insets in activity coordinates, independently
+      // of the size and position we assign to this panel.
+      if(Build.VERSION.SDK_INT>=30&&petImeHeight>0){
+        int bottom=getWindowManager().getCurrentWindowMetrics().getBounds().bottom-petImeHeight;
+        area.bottom=Math.max(area.top+1,Math.min(area.bottom,bottom));
+      }
       int available=Math.max(1,area.height()-2*gap);
-      int desired=Math.round(available*(area.width()>area.height()?.94f:.72f));
+      int desired=Math.round(available*(petImeHeight>0||area.width()>area.height()?.94f:.72f));
       lp.width=Math.max(1,Math.min(area.width()-2*gap,Math.round(600*dm.density)));
       lp.height=Math.min(available,Math.max(Math.round(280*dm.density),desired));
-      lp.gravity=android.view.Gravity.BOTTOM|android.view.Gravity.CENTER_HORIZONTAL;
-      lp.x=0;lp.y=gap;
+      lp.gravity=android.view.Gravity.TOP|android.view.Gravity.CENTER_HORIZONTAL;
+      lp.x=0;lp.y=Math.max(0,area.bottom-gap-lp.height);
       return;
     }
     lp.width=Math.max(1,Math.min(area.width()-2*gap,Math.round(338*dm.density)));
@@ -152,7 +166,9 @@ public final class MainActivity extends Activity implements CodexService.Listene
       }
       getWindow().setAttributes(lp);
       getWindow().getDecorView().setSystemUiVisibility(0);
-      getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+      getWindow().setSoftInputMode(petComposer()&&Build.VERSION.SDK_INT>=30
+          ?android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+          :android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
       return;
     }
     getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
