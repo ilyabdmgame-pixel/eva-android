@@ -57,6 +57,15 @@
   }
   document.body.prepend(header);
 
+  const minimize = document.createElement('button');
+  minimize.id = 'eva-minimize-chat';
+  minimize.type = 'button';
+  minimize.textContent = '−';
+  minimize.title = 'Свернуть чат';
+  minimize.setAttribute('aria-label', minimize.title);
+  minimize.addEventListener('click', () => EvaApp.minimizeChat());
+  document.body.append(minimize);
+
   const composer = document.getElementById('form');
   const input = document.getElementById('input');
   const mic = document.getElementById('mic');

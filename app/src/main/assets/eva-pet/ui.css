@@ -133,3 +133,11 @@ body.eva-pet-compose:not(.eva-voice-session) #work-indicator{position:relative;i
 body.eva-pet-compose:not(.eva-voice-session) #eva-screen-actions{max-height:calc(100% - 110px);overflow-y:auto}
 body.eva-pet-compose:not(.eva-voice-session) #eva-screen-actions #eva-pet-work-cards{display:block;width:100%;max-height:none}
 @media(max-width:360px){body.eva-pet-compose:not(.eva-voice-session):has(#eva-insert-reply:not([hidden])) #eva-pet-header strong{display:none}}
+
+#eva-minimize-chat {
+  position:fixed;top:max(4px,env(safe-area-inset-top));right:54px;z-index:6;
+  width:44px;height:44px;border:0;border-radius:12px;background:#1c2630;
+  color:#e9edf1;font-size:23px;line-height:1;
+}
+body:not(.eva-pet-chat) #work-indicator { max-width:min(48vw,calc(100vw - 206px)); }
+body.eva-pet-chat #eva-minimize-chat { display:none; }

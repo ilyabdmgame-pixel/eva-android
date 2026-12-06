@@ -572,6 +572,9 @@ public final class MainActivity extends Activity implements CodexService.Listene
       closePetChat();
     });}
     @JavascriptInterface public void petSettings(){runOnUiThread(()->{if(resumed&&!petChat)showPetSettings();});}
+    @JavascriptInterface public void minimizeChat(){runOnUiThread(()->{
+      if(resumed&&!petChat&&!assistantVoice)minimizeFullChat();
+    });}
     @JavascriptInterface public void closePetChat(){runOnUiThread(MainActivity.this::closePetChat);}
     @JavascriptInterface public void petComposerDetails(){runOnUiThread(()->{
       if(!usesSmallComposer()||!resumed||petComposerDetails)return;
@@ -659,7 +662,9 @@ public final class MainActivity extends Activity implements CodexService.Listene
         if(current==web&&petChat&&!"true".equals(handled))closePetChat();
       });
     }else if(petChat||assistantVoice)closePetChat();
-    else if(web!=null&&web.canGoBack())web.goBack();
-    else super.onBackPressed();
+    else minimizeFullChat();
+  }
+  private void minimizeFullChat(){
+    if(!moveTaskToBack(true))super.onBackPressed();
   }
 }

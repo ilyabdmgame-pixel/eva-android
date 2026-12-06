@@ -1146,7 +1146,8 @@ final class PetOverlay {
                 if(rest){
                     int[] dock=appDock();
                     if(imeInset||EvaAccessibility.petImeVisible())dock[1]=Math.min(dock[1],dp(72));
-                    int[] target=editing&&keyboardTarget!=null?keyboardTarget:inApp&&!watch?dock:appScene.parking(contentOriginX,contentOriginY,worldWidth,worldHeight,
+                    boolean fixedDock=inApp&&context.getSharedPreferences(PREFS,0).contains("dockLeft");
+                    int[] target=fixedDock?dock:editing&&keyboardTarget!=null?keyboardTarget:inApp&&!watch?dock:appScene.parking(contentOriginX,contentOriginY,worldWidth,worldHeight,
                         bodyWidth,bodyHeight,watch,x);
                     boolean settledOnChair=editing&&parked&&!appParkingMove&&chair.deployed&&x==target[0];
                     if(settledOnChair&&y!=target[1])position(x,target[1]);
