@@ -38,3 +38,14 @@ test('unavailable screen leaves the task editable and permits explicit text-only
  click('Разбор');assert.equal(byId('form').sent,false);assert.equal(environment.attachments.length,0);
  assert.match(byId('input').value,/Разбери/);click('С экраном');byId('form').requestSubmit();assert.equal(byId('form').sent,true);
 });
+
+test('quick actions close after selection and Back returns focus to their trigger',()=>{
+ const {byId,environment,click}=overlay();
+ const actions=byId('eva-screen-actions');
+ assert.equal(actions.hidden,true);
+ click('Действия');assert.equal(actions.hidden,false);
+ assert.equal(environment.window.evaDismissQuickActions(),true);
+ assert.equal(actions.hidden,true);
+ assert.equal(environment.window.evaDismissQuickActions(),false);
+ click('Действия');click('Разбор');assert.equal(actions.hidden,true);
+});

@@ -93,7 +93,7 @@ public final class MainActivity extends Activity implements CodexService.Listene
     boolean assistant=isAssist(i);
     petChat=PetOverlay.OPEN_CHAT.equals(i.getAction());
     petAnchor=petChat?i.getParcelableExtra(PetOverlay.COMPOSER_ANCHOR):null;
-    petComposerDetails=false;
+    petComposerDetails=petComposer();
     petEditorBottom=0;
     assistantVoice=assistant;
     assistantPending=assistant;
@@ -101,14 +101,18 @@ public final class MainActivity extends Activity implements CodexService.Listene
   private boolean usesSmallComposer(){return petComposer()||assistantVoice;}
   private void updatePetEditorBounds(){
     if(!usesSmallComposer()||!editorActive)return;
-    getWindow().getDecorView().getWindowVisibleDisplayFrame(petVisibleFrame);
-    int bottom=petVisibleFrame.bottom;
+    int bottom=0;
     if(Build.VERSION.SDK_INT>=30){
-      android.view.WindowMetrics metrics=getWindowManager().getCurrentWindowMetrics();
-      int keyboard=metrics.getWindowInsets().getInsets(android.view.WindowInsets.Type.ime()).bottom;
-      if(keyboard>0)bottom=Math.min(bottom,metrics.getBounds().bottom-keyboard);
+      android.view.WindowInsets insets=getWindow().getDecorView().getRootWindowInsets();
+      if(insets!=null&&insets.isVisible(android.view.WindowInsets.Type.ime())){
+        getWindow().getDecorView().getWindowVisibleDisplayFrame(petVisibleFrame);
+        bottom=petVisibleFrame.bottom;
+      }
+    }else{
+      getWindow().getDecorView().getWindowVisibleDisplayFrame(petVisibleFrame);
+      bottom=petVisibleFrame.bottom;
     }
-    if(bottom>0&&bottom!=petEditorBottom){
+    if(bottom!=petEditorBottom){
       petEditorBottom=bottom;
       enableFullscreen();
     }
@@ -125,9 +129,18 @@ public final class MainActivity extends Activity implements CodexService.Listene
     }
     boolean keyboardBounds=editorActive&&petEditorBottom>area.top&&petEditorBottom<area.bottom;
     if(keyboardBounds)area.bottom=petEditorBottom;
+    if(petComposer()){
+      int available=Math.max(1,area.height()-2*gap);
+      int desired=Math.round(available*(keyboardBounds||area.width()>area.height()?.94f:.72f));
+      lp.width=Math.max(1,Math.min(area.width()-2*gap,Math.round(600*dm.density)));
+      lp.height=Math.min(available,Math.max(Math.round(280*dm.density),desired));
+      lp.gravity=android.view.Gravity.TOP|android.view.Gravity.LEFT;
+      lp.x=area.centerX()-lp.width/2;lp.y=area.bottom-gap-lp.height;
+      return;
+    }
     lp.width=Math.max(1,Math.min(area.width()-2*gap,Math.round(338*dm.density)));
     int heightLimit=editorActive&&!keyboardBounds?Math.round(area.height()*.4f):area.height()-2*gap;
-    lp.height=Math.max(1,Math.min(heightLimit,Math.round((petComposerDetails?320:petComposer()?160:112)*dm.density)));
+    lp.height=Math.max(1,Math.min(heightLimit,Math.round((petComposerDetails?320:112)*dm.density)));
     lp.gravity=android.view.Gravity.TOP|android.view.Gravity.LEFT;
     int center=petAnchor==null?area.centerX():petAnchor.centerX();
     int left=center-lp.width/2-area.left;
@@ -634,7 +647,7 @@ public final class MainActivity extends Activity implements CodexService.Listene
   @Override public void onBackPressed(){
     if(pageReady&&web!=null){
       WebView current=web;
-      current.evaluateJavascript("window.evaCloseMaterials?.() === true",handled->{
+      current.evaluateJavascript("window.evaDismissQuickActions?.() === true || window.evaCloseMaterials?.() === true",handled->{
         if(current==web&&!"true".equals(handled))continueBack();
       });
     }else continueBack();

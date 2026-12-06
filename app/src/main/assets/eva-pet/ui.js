@@ -39,6 +39,7 @@
   games.setAttribute('aria-label', 'Игры с Евой');
   games.addEventListener('click', openGames);
   header.append(games);
+  let closeButton;
   for (const [icon, label, action] of [
     ['tune','Поведение в приложении','petAppProfile'],
     ['map','Покажи, что видишь','petMap'],
@@ -49,6 +50,7 @@
     control.innerHTML = uiIcon(icon);
     control.setAttribute('aria-label', label);
     if (action === 'petAppProfile' || action === 'petMap') control.className = 'pet-composer-extra';
+    if(action==='closePetChat')closeButton=control;
     control.title = label;
     control.addEventListener('click', () => EvaApp[action]());
     header.append(control);
@@ -70,10 +72,19 @@
   const voiceSession = () => document.body.classList.contains('eva-voice-session');
   const draftKey = () => (voiceSession() ? 'eva-voice-draft:' : 'eva-pet-draft:') +
     (localStorage.getItem('eva-current-thread') || 'new');
+  window.evaDismissQuickActions=()=>{
+    if(tools.hidden)return false;
+    setTools(false);quickMenu.focus();return true;
+  };
   window.evaPetComposer = (active, themed) => {
     composer?.classList.toggle('eva-composer', themed);
     expand.hidden = !themed;
     window.updateComposerActions?.();
+    const quick=active&&!voiceSession();
+    if(quick)header.append(expand,closeButton);
+    else composer?.append(expand);
+    if(!quick)setTools(false);
+    placeWorkCards(quick);
     if (active === composing) return;
     if (active && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       [header, composer].forEach(node => node?.animate?.([
@@ -110,6 +121,21 @@
   tools.id='eva-screen-actions';
   header.after(tools);
   const overlayActive=()=>composing&&!voiceSession()&&typeof EvaApp.screenTaskMaterial==='function';
+  const quickMenu=action('Действия',()=>setTools(tools.hidden));
+  quickMenu.id='eva-quick-menu';
+  quickMenu.setAttribute('aria-controls',tools.id);
+  function setTools(open){
+    tools.hidden=!open;quickMenu.setAttribute('aria-expanded',String(open));
+  }
+  function placeWorkCards(quick){
+    const cards=document.getElementById('eva-pet-work-cards');
+    if(!cards)return;
+    if(quick&&cards.parentElement!==tools)tools.append(cards);
+    else if(!quick&&cards.parentElement===tools)header.after(cards);
+  }
+  new MutationObserver(()=>placeWorkCards(overlayActive())).observe(document.body,{childList:true});
+  setTools(false);
+  header.append(quickMenu);
   const screenToggle=action('С экраном',()=>{
     const enabled=screenToggle.getAttribute('aria-pressed')!=='true';
     EvaApp.enableScreenTask(enabled);setScreen(enabled);
@@ -129,6 +155,7 @@
   ]){
     tools.append(action(label,()=>{
       if(!overlayActive())return;
+      setTools(false);
       EvaApp.petComposerDetails();
       const needsDetail=label==='В образцы'||label==='В проект';
       const previous=input.value.trim();
@@ -143,7 +170,7 @@
     const reply=latestAnswer();
     if(overlayActive()&&reply&&reply!==previousAnswer&&!busy)EvaApp.insertTaskReply(reply.dataset.rawText||reply.textContent);
   });
-  insert.hidden=true;tools.append(insert);
+  insert.id="eva-insert-reply";insert.hidden=true;header.append(insert);
   function latestAnswer(){const replies=document.querySelectorAll('#messages .agent');return replies[replies.length-1];}
   function updateInsert(){insert.hidden=!awaiting||busy||!latestAnswer()||latestAnswer()===previousAnswer;}
   new MutationObserver(updateInsert).observe(document.getElementById('messages'),{childList:true});
