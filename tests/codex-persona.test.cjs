@@ -10,6 +10,7 @@ const path = require('node:path');
 const { createInterface } = require('node:readline');
 const test = require('node:test');
 const { memoryFile, appendNote, recentNotes } = require('../runtime/codex-mobile/conversation-memory');
+const { makeProfile } = require('../runtime/codex-mobile/personal-profile');
 const { codexInstructions, createPersonaRpc } = require('../runtime/codex-mobile/persona');
 
 function startResponsesMock(requests, beforeReply) {
@@ -90,7 +91,7 @@ async function startCodex(home, baseUrl, t, installPersona = true) {
   }
   await request('initialize', { clientInfo: { name: 'eva_local_test', version: '0.1.0' }, capabilities: { experimentalApi: true } });
   child.stdin.write('{"method":"initialized","params":{}}\n');
-  const rpc = installPersona ? createPersonaRpc(request, {readNotes: () => recentNotes(memoryFile(home))}) : request;
+  const rpc = installPersona ? createPersonaRpc(request, {readNotes: () => recentNotes(memoryFile(home)), readStyle: makeProfile(home).style}) : request;
   return {
     rpc,
     completed(turnId) { return turns.get(turnId) || wait(turnId); },
@@ -114,11 +115,14 @@ test('Codex receives Eva instructions and earlier messages after resuming a save
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const url = 'http://127.0.0.1:' + server.address().port + '/v1';
+  const profile = makeProfile(dir);
+  profile.setStyle('fixture-style-before');
   appendNote('memory-fixture-ONE', memoryFile(dir));
   const codex = await startCodex(dir, url, t);
   const { thread } = await codex.rpc('thread/start', { cwd: dir, model: 'gpt-5.4' });
   await codex.say(thread.id, 'Это первое сообщение.');
   await codex.close();
+  profile.setStyle('fixture-style-after');
   await fs.writeFile(memoryFile(dir), 'memory-fixture-TWO');
   const restarted = await startCodex(dir, url, t);
   const resumed = await restarted.rpc('thread/resume', { threadId: thread.id });
@@ -126,6 +130,10 @@ test('Codex receives Eva instructions and earlier messages after resuming a save
   await restarted.say(thread.id, 'Это второе сообщение.', {spoken:true});
   await restarted.close();
   assert.equal(requests.length, 2);
+  for (const [index, style] of ['fixture-style-before', 'fixture-style-after'].entries()) {
+    assert.ok(requests[index].input.some(item => item.role === 'developer' &&
+      item.content.some(part => part.text?.includes(style))));
+  }
   assert.match(JSON.stringify(requests[0].input), /memory-fixture-ONE/);
   assert.match(JSON.stringify(requests[1].input), /memory-fixture-TWO/);
   for (const request of requests) {

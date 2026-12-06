@@ -7,6 +7,7 @@
   const thumb = byId('appearance-thumb');
   const requestHeaders = { 'x-codex-token': location.hash.slice(1) };
   let committed = '', currentVersion = '', currentUrl = '', generation = 0, refreshId = 0;
+  let edited = false;
   let fetching = false, writingStyle = false, writingImage = false;
   const showStatus = text => { status.textContent = text; };
 
@@ -79,7 +80,7 @@
     try {
       const state = await call('/appearance');
       if (id !== refreshId) return;
-      if (style.value === committed) style.value = state.style;
+      if (!edited && !writingStyle) style.value = state.style;
       committed = state.style;
       await showPortrait(state.portraitVersion);
     } catch (error) {
@@ -98,9 +99,10 @@
     try {
       const result = await call('/appearance/style', { method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({style:value}) });
       committed = result.style;
-      if (style.value === submitted) style.value = committed;
+      if (style.value === submitted) { style.value = committed; edited = false; }
       showStatus(committed ? 'Характер сохранён. Применится к следующему ответу.' : 'Обычный характер Евы восстановлен.');
-    } catch(error) { showStatus(error.message); }
+      return true;
+    } catch(error) { showStatus(error.message); return false; }
     finally { writingStyle = false; updateButtons(); }
   }
   function sourceDimensions(bytes) {
@@ -172,10 +174,15 @@
   byId('appearance-open').onclick = () => {
     showStatus(''); dialog.showModal(); refresh();
   };
-  byId('appearance-close').onclick = () => dialog.close();
-  dialog.addEventListener('close', () => { style.value = committed; });
+  async function finishEditing() {
+    if (writingStyle) return;
+    if (edited && style.value.trim() !== committed && !await saveStyle(style.value)) return;
+    if (!edited || style.value.trim() === committed) { edited = false; dialog.close(); }
+  }
+  byId('appearance-close').onclick = finishEditing;
+  dialog.addEventListener('cancel', event => { event.preventDefault(); finishEditing(); });
   byId('appearance-style-form').onsubmit = e => { e.preventDefault(); saveStyle(style.value); };
-  style.addEventListener('input', updateButtons);
+  style.addEventListener('input', () => { edited = true; updateButtons(); });
   byId('appearance-reset-style').onclick = () => saveStyle('');
   byId('appearance-pick').onclick = () => file.click();
   byId('appearance-reset-portrait').onclick = () => changePortrait(null);
