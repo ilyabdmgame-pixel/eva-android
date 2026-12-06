@@ -123,7 +123,7 @@ final class PetOverlay {
     private PetAppScene appScene;
     private int appPolicy=PetAppProfiles.AUTO,appVisits;
     private boolean parked,appHidden,appParkingMove,imePassthrough,imeInset;
-    private long nextAppGesture,dodgeUntil,lastDodgeInput;
+    private long nextAppGesture;
 
     private List<PetWindows.Edge> windowEdges=Collections.emptyList();
     private List<PetHomeMap.Box> windowTerrain=Collections.emptyList();
@@ -327,7 +327,7 @@ final class PetOverlay {
             });
             windows.addView(sprite,layout);
             EvaAccessibility.setPetWindowsListener(this::windowsChanged);
-            if(anchorsEnabled(context))handler.postDelayed(appCheck,350);
+            handler.postDelayed(appCheck,350);
             if(motionEnabled&&gravitySensor!=null){
                 gravity.resetDirection();
                 ignoreGravityUntil=SystemClock.uptimeMillis()+550;
@@ -342,7 +342,8 @@ final class PetOverlay {
                     perchPhase=0;
                     position(x,PetHomeMap.standY(dock,layout.height));
                 }
-                if(sprite==shown&&motionEnabled)play(PetMotion.ENTER_SIDE,!atLeft);
+                if(sprite==shown&&inApplication())parkApp(appDock());
+                else if(sprite==shown&&motionEnabled)play(PetMotion.ENTER_SIDE,!atLeft);
                 windowsChanged();
             });
         } catch(RuntimeException e) {
@@ -644,7 +645,6 @@ final class PetOverlay {
         hideSupportMap();
         handler.removeCallbacks(appCheck);
         parked=appHidden=appParkingMove=imePassthrough=imeInset=false;
-        dodgeUntil=0;
         appScene=null;
         EvaAccessibility.setPetWindowsListener(null);
         handler.removeCallbacks(windowRefresh);
@@ -1106,6 +1106,16 @@ final class PetOverlay {
         }
     }
 
+    private int[] appDock(){
+        android.content.SharedPreferences prefs=context.getSharedPreferences(PREFS,0);
+        return new int[]{prefs.getBoolean("dockLeft",x<maxX/2)?0:maxX,
+            Math.round(maxY*prefs.getFloat("dockHeight",.65f))};
+    }
+
+    private boolean inApplication(){
+        return appScene!=null?!appScene.home:!ru.eva.life.Home.visible()&&!EvaAccessibility.petHomeActive();
+    }
+
     private boolean appAllowsPlay(){
         return !parked&&!appHidden&&appPolicy==PetAppProfiles.AUTO&&
             (appScene==null||!appScene.editing&&!appScene.video);
@@ -1113,16 +1123,16 @@ final class PetOverlay {
 
     private void refreshAppScene(){
         handler.removeCallbacks(appCheck);
-        if(sprite==null||suspended||composerVisible||!anchorsEnabled(context))return;
+        if(sprite==null||suspended||composerVisible)return;
         PetAppScene previous=appScene;
-        appScene=EvaAccessibility.petAppScene();
+        appScene=anchorsEnabled(context)?EvaAccessibility.petAppScene():null;
         if(appScene!=null)PetAppProfiles.seen(appScene.app);
         appPolicy=appScene==null?PetAppProfiles.AUTO:PetAppProfiles.get(context,appScene.app);
         if(!touched){
             boolean editing=editingInApp();
             int[] keyboardTarget=editing?appScene.keyboardParking(contentOriginX,contentOriginY,worldWidth,worldHeight,
                 bodyWidth,bodyHeight,x,windowEdges):null;
-            boolean hidden=appPolicy==PetAppProfiles.HIDE||editing&&keyboardTarget==null;
+            boolean hidden=appPolicy==PetAppProfiles.HIDE;
             if(hidden!=appHidden){
                 appHidden=hidden;
                 sprite.setVisibility(hidden?View.INVISIBLE:View.VISIBLE);
@@ -1131,21 +1141,12 @@ final class PetOverlay {
             }
             if(!hidden){
                 boolean watch=watchingPlayer();
-                long now=SystemClock.uptimeMillis();
-                long input=EvaAccessibility.petLastInteraction();
-                if(previous==null||appScene==null||!previous.app.equals(appScene.app))dodgeUntil=0;
-                if(appScene!=null&&!appScene.home&&input!=lastDodgeInput&&now-input<1900&&
-                    !appParkingMove){
-                    android.graphics.Rect occupied=new android.graphics.Rect(contentOriginX+x,contentOriginY+y,
-                        contentOriginX+x+bodyWidth,contentOriginY+y+bodyHeight);
-                    for(android.graphics.Rect button:appScene.buttons){
-                        if(android.graphics.Rect.intersects(occupied,button)){lastDodgeInput=input;dodgeUntil=now+2700;break;}
-                    }
-                }
-                boolean rest=appScene!=null&&(watch||editing||appPolicy==PetAppProfiles.QUIET||
-                    !appScene.home&&now<dodgeUntil);
+                boolean inApp=inApplication();
+                boolean rest=inApp||watch||editing||appPolicy==PetAppProfiles.QUIET;
                 if(rest){
-                    int[] target=editing?keyboardTarget:appScene.parking(contentOriginX,contentOriginY,worldWidth,worldHeight,
+                    int[] dock=appDock();
+                    if(imeInset||EvaAccessibility.petImeVisible())dock[1]=Math.min(dock[1],dp(72));
+                    int[] target=editing&&keyboardTarget!=null?keyboardTarget:inApp&&!watch?dock:appScene.parking(contentOriginX,contentOriginY,worldWidth,worldHeight,
                         bodyWidth,bodyHeight,watch,x);
                     boolean settledOnChair=editing&&parked&&!appParkingMove&&chair.deployed&&x==target[0];
                     if(settledOnChair&&y!=target[1])position(x,target[1]);
@@ -1167,7 +1168,10 @@ final class PetOverlay {
                 }
             }
         }
-        if(sprite!=null)handler.postDelayed(appCheck,parked?2400:4400);
+        if(sprite!=null){
+            updateImeInteraction(imeInset||EvaAccessibility.petImeVisible());
+            handler.postDelayed(appCheck,parked?2400:1800);
+        }
     }
 
     private void interruptAppMotion(){
@@ -1360,9 +1364,12 @@ final class PetOverlay {
     }
 
     private void updateImeInteraction(boolean ime){
-        if(sprite==null||layout==null||imePassthrough==ime)return;
+        if(sprite==null||layout==null)return;
+        boolean pass=ime&&(!parked||appParkingMove||held);
+        boolean alreadyPassing=(layout.flags&WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)!=0;
+        if(imePassthrough==ime&&pass==alreadyPassing)return;
         imePassthrough=ime;
-        if(ime){
+        if(pass){
             layout.flags|=WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
             float maximum=.8f;
             if(Build.VERSION.SDK_INT>=31){
@@ -2036,7 +2043,13 @@ final class PetOverlay {
         held=dragging=false;
         boolean resized=setBodyBounds();
         position(Math.round(cx-layout.width/2f),Math.round(cy-layout.height/2f),resized);
-        if(sprite!=null)releaseDrag();
+        if(sprite!=null){
+            if(inApplication()){
+                context.getSharedPreferences(PREFS,0).edit().putBoolean("dockLeft",x<maxX/2)
+                    .putFloat("dockHeight",maxY>0?(float)y/maxY:.5f).apply();
+                parkApp(appDock());
+            }else releaseDrag();
+        }
         pickupGround=Collections.emptyList();
     }
 
@@ -2091,6 +2104,29 @@ final class PetOverlay {
         Intent i=new Intent(context,MainActivity.class).setAction(OPEN_CHAT)
             .putExtra(COMPOSER_ANCHOR,anchor)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        if(!composerVisible){
+            PetAppScene source=EvaAccessibility.petAppScene();
+            PetScreenTask task=new PetScreenTask(source==null?"":source.app);
+            i.putExtra(PetScreenTask.EXTRA,task.id);
+            if(PetScreenTask.enabled(context)){
+                boolean[] launched={false};
+                Runnable open=()->{if(!launched[0]&&PetScreenTask.find(task.id)==task){
+                    launched[0]=true;if(sprite!=null&&!keyguard.isKeyguardLocked())launchChat(i);
+                }};
+                try{
+                    EvaAccessibility.screenshot(context,(data,error)->handler.post(()->{
+                        if(!launched[0])task.complete(data,error);
+                        open.run();
+                    }));
+                    handler.postDelayed(()->{if(!launched[0]){task.complete(null,"Android не ответил на запрос снимка");open.run();}},1100);
+                    return;
+                }catch(Exception e){task.complete(null,e.getMessage());}
+            }else task.complete(null,"Включи экран и нажми Еву ещё раз");
+        }
+        launchChat(i);
+    }
+
+    private void launchChat(Intent i){
         try { context.startActivity(i); }
         catch(RuntimeException e) { android.util.Log.w("EvaPet","Could not open chat",e); }
     }

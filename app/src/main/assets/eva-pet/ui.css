@@ -90,3 +90,9 @@ body.eva-pet-chat #eva-pet-work-cards {display:block;flex:none;max-height:32%;ov
 @media (max-width:320px) {
   #eva-pet-header #eva-pet-games-launcher span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 }
+
+#eva-screen-actions{display:none}
+body.eva-pet-compose:not(.eva-voice-session) #eva-screen-actions{display:flex;flex:none;gap:6px;overflow-x:auto;padding:2px 6px;scrollbar-width:none}
+#eva-screen-actions button{flex:none;padding:4px 10px;min-height:38px;border:1px solid #53656c;border-radius:16px;background:#23333d;color:#fff;font-size:13px}
+#eva-screen-actions button[aria-pressed=true]{background:#325951}
+#eva-screen-actions button[hidden]{display:none}

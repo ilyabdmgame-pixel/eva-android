@@ -48,6 +48,7 @@ public final class MainActivity extends Activity implements CodexService.Listene
   private LinearLayout chatCover;
   private boolean assistantVoice=false, petChat=false, resumed=false, pendingPetPermission=false;
   private boolean capturingMaterial;
+  private String screenTaskId;
   private boolean petComposerDetails;
   private Rect petAnchor;
   private final Rect petVisibleFrame=new Rect();
@@ -88,6 +89,7 @@ public final class MainActivity extends Activity implements CodexService.Listene
       pendingRoomChat=i.getBooleanExtra(ROOM_CHAT,false)?2:1;
       i.removeExtra(ROOM_CHAT);
     }
+    screenTaskId=i.getStringExtra(PetScreenTask.EXTRA);
     boolean assistant=isAssist(i);
     petChat=PetOverlay.OPEN_CHAT.equals(i.getAction());
     petAnchor=petChat?i.getParcelableExtra(PetOverlay.COMPOSER_ANCHOR):null;
@@ -125,7 +127,7 @@ public final class MainActivity extends Activity implements CodexService.Listene
     if(keyboardBounds)area.bottom=petEditorBottom;
     lp.width=Math.max(1,Math.min(area.width()-2*gap,Math.round(338*dm.density)));
     int heightLimit=editorActive&&!keyboardBounds?Math.round(area.height()*.4f):area.height()-2*gap;
-    lp.height=Math.max(1,Math.min(heightLimit,Math.round((petComposerDetails?232:112)*dm.density)));
+    lp.height=Math.max(1,Math.min(heightLimit,Math.round((petComposerDetails?320:petComposer()?160:112)*dm.density)));
     lp.gravity=android.view.Gravity.TOP|android.view.Gravity.LEFT;
     int center=petAnchor==null?area.centerX():petAnchor.centerX();
     int left=center-lp.width/2-area.left;
@@ -465,6 +467,26 @@ public final class MainActivity extends Activity implements CodexService.Listene
     finish();
   }
   public final class EvaBridge {
+    @JavascriptInterface public boolean screenTaskEnabled(){return PetScreenTask.enabled(MainActivity.this);}
+    @JavascriptInterface public void enableScreenTask(boolean enabled){
+      getSharedPreferences("eva-screen-task",0).edit().putBoolean("screen",enabled).apply();
+    }
+    @JavascriptInterface public String screenTaskMaterial(){
+      PetScreenTask task=PetScreenTask.find(screenTaskId);
+      return resumed&&petComposer()&&task!=null?task.material():"{\"error\":\"Открой Еву поверх приложения ещё раз\"}";
+    }
+    @JavascriptInterface public void insertTaskReply(String reply){runOnUiThread(()->{
+      PetScreenTask task=PetScreenTask.find(screenTaskId);
+      if(!resumed||!petComposer()||task==null||task.app.isEmpty()||reply==null||reply.isEmpty()||reply.length()>30000){
+        Toast.makeText(MainActivity.this,"Поле исходного приложения недоступно",Toast.LENGTH_SHORT).show();return;
+      }
+      Context app=getApplicationContext();String owner=task.app;
+      closePetChat();
+      new Handler(android.os.Looper.getMainLooper()).postDelayed(()->{
+        String result=EvaAccessibility.insertReply(app,owner,reply);
+        Toast.makeText(app,result,Toast.LENGTH_LONG).show();
+      },400);
+    });}
     @JavascriptInterface public void captureForDiscussion(){runOnUiThread(()->{
       if(!resumed||!petComposer()||capturingMaterial)return;
       capturingMaterial=true;
@@ -608,7 +630,7 @@ public final class MainActivity extends Activity implements CodexService.Listene
     CodexService.refreshPet();
     super.onStop();
   }
-  @Override protected void onDestroy(){if(assistantVoice||petChat)EvaVoiceService.setChatActive(false);if(service!=null)service.detach(this);if(bound)unbindService(connection);if(nativeTts!=null){nativeTts.shutdown();nativeTts=null;}if(recognizer!=null){recognizer.destroy();recognizer=null;}discardChatView();super.onDestroy();}
+  @Override protected void onDestroy(){if(!isChangingConfigurations())PetScreenTask.release(screenTaskId);if(assistantVoice||petChat)EvaVoiceService.setChatActive(false);if(service!=null)service.detach(this);if(bound)unbindService(connection);if(nativeTts!=null){nativeTts.shutdown();nativeTts=null;}if(recognizer!=null){recognizer.destroy();recognizer=null;}discardChatView();super.onDestroy();}
   @Override public void onBackPressed(){
     if(pageReady&&web!=null){
       WebView current=web;

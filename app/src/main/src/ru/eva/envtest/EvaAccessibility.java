@@ -654,5 +654,22 @@ public final class EvaAccessibility extends AccessibilityService {
     return list;
   }
   static JSONArray screen(Context context) throws Exception {ArrayList<AccessibilityNodeInfo> list=nodes(context);JSONArray result=new JSONArray();try{for(AccessibilityNodeInfo n:list){if(!n.isVisibleToUser()||n.isPassword())continue;CharSequence label=n.getText(),desc=n.getContentDescription();if((label==null||label.length()==0)&&(desc==null||desc.length()==0))continue;JSONObject item=new JSONObject();item.put("text",label==null?"":label.toString().substring(0,Math.min(500,label.length())));item.put("description",desc==null?"":desc.toString().substring(0,Math.min(500,desc.length())));item.put("clickable",n.isClickable());if(n.getPackageName()!=null)item.put("app",n.getPackageName());result.put(item);}return result;}finally{for(AccessibilityNodeInfo n:list)n.recycle();}}
+  static String insertReply(Context context,String owner,String reply){
+    AccessibilityNodeInfo root=null,field=null;
+    try{
+      root=requireConnection(context).getRootInActiveWindow();
+      if(root==null||!owner.contentEquals(String.valueOf(root.getPackageName())))return "Исходное приложение не на экране";
+      field=root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+      if(field==null||!field.isEditable()||field.isPassword()||!field.isVisibleToUser()||
+          !owner.contentEquals(String.valueOf(field.getPackageName())))return "Выбери поле сообщения в приложении";
+      CharSequence old=field.getText();
+      String text=old==null||field.isShowingHintText()?"":old.toString();
+      int a=field.getTextSelectionStart(),b=field.getTextSelectionEnd();
+      if(a<0||b<0||a>text.length()||b>text.length())a=b=text.length();
+      android.os.Bundle args=new android.os.Bundle();
+      args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,text.substring(0,Math.min(a,b))+reply+text.substring(Math.max(a,b)));
+      return field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args)?"Текст передан в поле сообщения":"Приложение отклонило вставку";
+    }catch(Exception e){return "Вставка недоступна";}finally{if(field!=null)field.recycle();if(root!=null)root.recycle();}
+  }
   static String click(Context context,String label) throws Exception {if(label==null||label.trim().isEmpty())throw new Exception("Укажите текст элемента");ArrayList<AccessibilityNodeInfo> list=nodes(context);try{AccessibilityNodeInfo match=null;int count=0;for(AccessibilityNodeInfo n:list){if(!n.isVisibleToUser()||n.isPassword())continue;String text=n.getText()==null?"":n.getText().toString(),desc=n.getContentDescription()==null?"":n.getContentDescription().toString();if(label.equals(text)||label.equals(desc)){match=n;count++;}}if(count!=1)throw new Exception(count==0?"Элемент не найден":"Найдено несколько элементов с таким текстом");AccessibilityNodeInfo target=AccessibilityNodeInfo.obtain(match);try{while(target!=null&&!target.isClickable()){AccessibilityNodeInfo parent=target.getParent();target.recycle();target=parent;}if(target==null||!target.performAction(AccessibilityNodeInfo.ACTION_CLICK))throw new Exception("Не удалось нажать элемент");return "Команда нажатия передана приложению.";}finally{if(target!=null)target.recycle();}}finally{for(AccessibilityNodeInfo n:list)n.recycle();}}
 }

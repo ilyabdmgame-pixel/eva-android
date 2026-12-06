@@ -105,11 +105,72 @@
     if (composing && !voiceSession()) EvaApp.petComposerDetails();
   }, true);
 
+  // Keep the underlying application visible while the normal chat pipeline handles the task.
+  const tools=document.createElement('div');
+  tools.id='eva-screen-actions';
+  header.after(tools);
+  const overlayActive=()=>composing&&!voiceSession()&&typeof EvaApp.screenTaskMaterial==='function';
+  const screenToggle=action('С экраном',()=>{
+    const enabled=screenToggle.getAttribute('aria-pressed')!=='true';
+    EvaApp.enableScreenTask(enabled);setScreen(enabled);
+  });
+  function setScreen(enabled){
+    screenToggle.setAttribute('aria-pressed',String(enabled));
+    screenToggle.textContent=enabled?'С экраном':'Без экрана';
+  }
+  setScreen(EvaApp.screenTaskEnabled?.()??false);
+  tools.append(screenToggle);
+  for(const [label,prompt] of [
+    ['Выжимка','Дай короткую выжимку видимого содержимого экрана.'],
+    ['Разбор','Разбери видимое содержимое, выдели главное и объясни свой вывод.'],
+    ['Ответить','Подготовь только текст ответа собеседнику по видимой переписке.'],
+    ['В образцы','Сохрани этот элемент как образец в /sdcard/Documents/Codex/Образцы вместе со снимком и кратким описанием. Элемент: '],
+    ['В проект','Примени идею этого элемента в рабочем проекте. Проект и элемент: ']
+  ]){
+    tools.append(action(label,()=>{
+      if(!overlayActive())return;
+      EvaApp.petComposerDetails();
+      const needsDetail=label==='В образцы'||label==='В проект';
+      const previous=input.value.trim();
+      input.value=prompt+(previous?' '+previous:'');
+      input.dispatchEvent(new Event('input'));
+      if(needsDetail&&!previous){input.focus();return;}
+      composer.requestSubmit(document.getElementById('send'));
+    }));
+  }
+  let awaiting=false, previousAnswer=null;
+  const insert=action('Вставить ответ',()=>{
+    const reply=latestAnswer();
+    if(overlayActive()&&reply&&reply!==previousAnswer&&!busy)EvaApp.insertTaskReply(reply.dataset.rawText||reply.textContent);
+  });
+  insert.hidden=true;tools.append(insert);
+  function latestAnswer(){const replies=document.querySelectorAll('#messages .agent');return replies[replies.length-1];}
+  function updateInsert(){insert.hidden=!awaiting||busy||!latestAnswer()||latestAnswer()===previousAnswer;}
+  new MutationObserver(updateInsert).observe(document.getElementById('messages'),{childList:true});
+  new MutationObserver(updateInsert).observe(document.getElementById('status'),{childList:true,subtree:true});
+  composer.addEventListener('submit',event=>{
+    if(!overlayActive()||!input.value.trim()||threadSwitching||savingDraft||pendingUploads.size)return;
+    const wantsScreen=screenToggle.getAttribute('aria-pressed')==='true';
+    if(wantsScreen){
+      function stop(reason){event.preventDefault();event.stopImmediatePropagation();EvaApp.petComposerDetails();message(reason);}
+      if(modelProvider!=='codex'){stop('Для анализа экрана выбери Codex или нажми «Без экрана».');return;}
+      const frame=JSON.parse(EvaApp.screenTaskMaterial());
+      if(!frame.path){stop((frame.error||'Снимок недоступен')+'. Можно отправить задачу без экрана.');return;}
+      if(!attachments.some(f=>f.path===frame.path)){
+        if(attachments.length>=20){stop('Освободи место для снимка.');return;}
+        attachments.push({path:frame.path,name:'Экран приложения'+(frame.app?' · '+frame.app:''),image:true});
+        renderAttachmentChips();
+      }
+    }
+    previousAnswer=latestAnswer();awaiting=true;insert.hidden=true;
+    EvaApp.petComposerDetails();
+  },true);
+
   const items = [
     { id:'ball', name:'Мяч' }, { id:'camera', name:'Фотоаппарат' }, { id:'plane', name:'Самолёт' }
   ];
   let dialog, stage, heading, timer;
-  const make = (tag, text, className) => {
+  function make(tag, text, className) {
     const node = document.createElement(tag);
     if (text) node.textContent = text;
     if (className) node.className = className;
