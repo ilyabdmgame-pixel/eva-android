@@ -51,8 +51,6 @@ public final class MainActivity extends Activity implements CodexService.Listene
   private String screenTaskId;
   private boolean petComposerDetails;
   private Rect petAnchor;
-  private final Rect petVisibleFrame=new Rect();
-  private int petEditorBottom;
   private CheckBox petFeature;
   private Button defaultHomeButton;
   private String petUi;
@@ -76,7 +74,7 @@ public final class MainActivity extends Activity implements CodexService.Listene
     public void onServiceDisconnected(android.content.ComponentName n){service=null;showWelcome("Связь со средой потеряна");}
   };
   public void changed(){if(service==null)return;if(!service.url.isEmpty()){if(!service.url.equals(loadedUrl)){loadedUrl=service.url;showWeb(loadedUrl);}}else showWelcome(service.status);}
-  @Override public void onCreate(Bundle b){super.onCreate(b);updateLaunchMode(getIntent());if(isAssist(getIntent()))EvaVoiceService.setChatActive(true);enableFullscreen();getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(this::updatePetEditorBounds);getWindow().setStatusBarColor(Color.rgb(21,25,35));setupNativeTts();assistantPending=isAssist(getIntent());startBackend();}
+  @Override public void onCreate(Bundle b){super.onCreate(b);updateLaunchMode(getIntent());if(isAssist(getIntent()))EvaVoiceService.setChatActive(true);enableFullscreen();getWindow().setStatusBarColor(Color.rgb(21,25,35));setupNativeTts();assistantPending=isAssist(getIntent());startBackend();}
   private boolean isAssist(Intent i){return Intent.ACTION_ASSIST.equals(i.getAction())||Intent.ACTION_VOICE_COMMAND.equals(i.getAction());}
   private boolean petComposer(){return petChat&&petAnchor!=null;}
   static PetAppPolicy.Presentation petPresentation(){return visibleChats.presentation();}
@@ -94,29 +92,10 @@ public final class MainActivity extends Activity implements CodexService.Listene
     petChat=PetOverlay.OPEN_CHAT.equals(i.getAction());
     petAnchor=petChat?i.getParcelableExtra(PetOverlay.COMPOSER_ANCHOR):null;
     petComposerDetails=petComposer();
-    petEditorBottom=0;
     assistantVoice=assistant;
     assistantPending=assistant;
   }
   private boolean usesSmallComposer(){return petComposer()||assistantVoice;}
-  private void updatePetEditorBounds(){
-    if(!usesSmallComposer()||!editorActive)return;
-    int bottom=0;
-    if(Build.VERSION.SDK_INT>=30){
-      android.view.WindowInsets insets=getWindow().getDecorView().getRootWindowInsets();
-      if(insets!=null&&insets.isVisible(android.view.WindowInsets.Type.ime())){
-        getWindow().getDecorView().getWindowVisibleDisplayFrame(petVisibleFrame);
-        bottom=petVisibleFrame.bottom;
-      }
-    }else{
-      getWindow().getDecorView().getWindowVisibleDisplayFrame(petVisibleFrame);
-      bottom=petVisibleFrame.bottom;
-    }
-    if(bottom!=petEditorBottom){
-      petEditorBottom=bottom;
-      enableFullscreen();
-    }
-  }
   private void placePetComposer(android.view.WindowManager.LayoutParams lp,android.util.DisplayMetrics dm){
     int gap=Math.round(8*dm.density);
     Rect area=new Rect(0,0,dm.widthPixels,dm.heightPixels);
@@ -127,19 +106,19 @@ public final class MainActivity extends Activity implements CodexService.Listene
           android.view.WindowInsets.Type.systemBars()|android.view.WindowInsets.Type.displayCutout());
       area.set(area.left+insets.left,area.top+insets.top,area.right-insets.right,area.bottom-insets.bottom);
     }
-    boolean keyboardBounds=editorActive&&petEditorBottom>area.top&&petEditorBottom<area.bottom;
-    if(keyboardBounds)area.bottom=petEditorBottom;
     if(petComposer()){
+      // Anchor to the system's resizable content frame. Measuring the resized
+      // window here and feeding its bottom back into y causes an IME layout loop.
       int available=Math.max(1,area.height()-2*gap);
-      int desired=Math.round(available*(keyboardBounds||area.width()>area.height()?.94f:.72f));
+      int desired=Math.round(available*(area.width()>area.height()?.94f:.72f));
       lp.width=Math.max(1,Math.min(area.width()-2*gap,Math.round(600*dm.density)));
       lp.height=Math.min(available,Math.max(Math.round(280*dm.density),desired));
-      lp.gravity=android.view.Gravity.TOP|android.view.Gravity.LEFT;
-      lp.x=area.centerX()-lp.width/2;lp.y=area.bottom-gap-lp.height;
+      lp.gravity=android.view.Gravity.BOTTOM|android.view.Gravity.CENTER_HORIZONTAL;
+      lp.x=0;lp.y=gap;
       return;
     }
     lp.width=Math.max(1,Math.min(area.width()-2*gap,Math.round(338*dm.density)));
-    int heightLimit=editorActive&&!keyboardBounds?Math.round(area.height()*.4f):area.height()-2*gap;
+    int heightLimit=editorActive?Math.round(area.height()*.4f):area.height()-2*gap;
     lp.height=Math.max(1,Math.min(heightLimit,Math.round((petComposerDetails?320:112)*dm.density)));
     lp.gravity=android.view.Gravity.TOP|android.view.Gravity.LEFT;
     int center=petAnchor==null?area.centerX():petAnchor.centerX();
@@ -150,7 +129,7 @@ public final class MainActivity extends Activity implements CodexService.Listene
       int below=petAnchor.bottom-area.top+gap,above=petAnchor.top-area.top-lp.height-gap;
       ideal=below+lp.height<=area.height()-gap?below:above;
     }
-    if(editorActive&&!keyboardBounds)ideal=gap;
+    if(editorActive)ideal=gap;
     lp.y=area.top+Math.max(gap,Math.min(area.height()-lp.height-gap,ideal));
   }
   private void enableFullscreen(){
@@ -177,7 +156,11 @@ public final class MainActivity extends Activity implements CodexService.Listene
       return;
     }
     getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
-    getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT);
+    android.view.WindowManager.LayoutParams full=getWindow().getAttributes();
+    full.gravity=android.view.Gravity.FILL;
+    full.x=full.y=0;
+    full.width=full.height=ViewGroup.LayoutParams.MATCH_PARENT;
+    getWindow().setAttributes(full);
     getWindow().getDecorView().setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
         |android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE|android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
   }
@@ -599,8 +582,10 @@ public final class MainActivity extends Activity implements CodexService.Listene
   }
   public final class NativeVoiceBridge {
     @JavascriptInterface public void setEditing(boolean editing){runOnUiThread(()->{
+      if(editorActive==editing)return;
       editorActive=editing;
-      if(usesSmallComposer()){if(!editing)petEditorBottom=0;enableFullscreen();return;}
+      if(petComposer())return;
+      if(assistantVoice){enableFullscreen();return;}
       if(petChat)enableFullscreen();
       if(editing){
         getWindow().getDecorView().setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_VISIBLE);

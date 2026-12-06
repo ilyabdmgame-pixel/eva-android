@@ -158,6 +158,10 @@ public final class Home extends Activity {
         }catch(Exception ignored){return empty();}
     }
     private WebResourceResponse empty(){return new WebResourceResponse("text/plain","utf-8",404,"Not Found",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
+    private Intent chatIntent(){
+        return new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+            |Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+    }
     private void launch(Intent i){runOnUiThread(()->{try{startActivity(i);}catch(RuntimeException e){Toast.makeText(this,"Приложение недоступно",Toast.LENGTH_SHORT).show();refresh();}});}
     private void updateBattery(Intent status){
         if(status==null)return;
@@ -205,12 +209,9 @@ public final class Home extends Activity {
         @JavascriptInterface public String resumeChatLabel(){
             return getSharedPreferences("eva-resume",0).getString("label","");
         }
-        @JavascriptInterface public void resumeLastChat(){
-            launch(new Intent(Home.this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));
-        }
+        @JavascriptInterface public void resumeLastChat(){launch(chatIntent());}
         @JavascriptInterface public void openRoomChat(boolean indicator){
-            launch(new Intent(Home.this,MainActivity.class).putExtra(MainActivity.ROOM_CHAT,indicator)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));
+            launch(chatIntent().putExtra(MainActivity.ROOM_CHAT,indicator));
         }
         @JavascriptInterface public void townMic(){runOnUiThread(()->chat.microphone());}
         @JavascriptInterface public void townSpeak(String id,String text,float rate,float pitch,float volume){
@@ -272,7 +273,7 @@ public final class Home extends Activity {
         }
         @JavascriptInterface public boolean isDefaultHome(){return Home.isDefaultHome(Home.this);}
         @JavascriptInterface public void chooseHome(){runOnUiThread(()->chooseDefaultHome(Home.this));}
-        @JavascriptInterface public void eva(){launch(new Intent(Home.this,ru.eva.envtest.MainActivity.class));}
+        @JavascriptInterface public void eva(){launch(chatIntent());}
     }
     private void showRecentAppsHint(){
         if(homeActive&&hasWindowFocus()){
@@ -340,7 +341,7 @@ public final class Home extends Activity {
         status.setTextColor(0xffe5f1ed);recovery.addView(status);
         recoveryButton("Восстановить комнату",this::createRoomView);
         recoveryButton("Приложения",this::nativeApps);
-        recoveryButton("Чат с Евой",()->launch(new Intent(Home.this,MainActivity.class)));
+        recoveryButton("Чат с Евой",()->launch(chatIntent()));
         recoveryButton("Сменить рабочий стол",()->chooseDefaultHome(Home.this));
         scene.addView(recovery,new FrameLayout.LayoutParams(-1,-1));
     }

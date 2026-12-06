@@ -13,6 +13,7 @@ class Node extends EventTarget {
   }
   prepend(child) { this.children.unshift(child); child.parent = this; }
   append(...children) { this.children.push(...children); for (const child of children) child.parent=this; }
+  after(child) { this.parent.children.splice(this.parent.children.indexOf(this)+1,0,child); child.parent=this.parent; }
   replaceChildren(...children) { this.children=[]; this.append(...children); }
   setAttribute(name,value) { this.attributes[name]=value; }
   click() { if (!this.disabled) this.dispatchEvent(new Event('click')); }
@@ -28,6 +29,7 @@ document.body = new Node('body');
 document.createElement = tag=>new Node(tag);
 const nodes = (root=document.body)=>[root, ...root.children.flatMap(nodes)];
 document.getElementById = id => nodes().find(n=>n.id===id);
+const form = new Node('form'); form.id='form'; document.body.append(form);
 const window = {};
 let now=1000, pending, id=0;
 function advance() {
@@ -38,7 +40,7 @@ function advance() {
   event.fn();
 }
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../app/src/main/assets/eva-pet/ui.js'),'utf8'), {
-  document, window, performance:{now:()=>now},
+  document, window, EvaApp:{}, MutationObserver:class{observe(){}}, performance:{now:()=>now},
   uiIcon: name => `<svg data-icon="${name}"></svg>`,
   Math:Object.assign(Object.create(Math),{random:()=>.999}),
   setTimeout:(fn,delay)=>{ pending={fn,delay,id:++id}; return id; },

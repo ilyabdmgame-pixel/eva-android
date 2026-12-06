@@ -14,15 +14,16 @@ class Element {
     const classes = new Set();
     this.classList = { toggle: (name, on) => on ? classes.add(name) : classes.delete(name), contains: name => classes.has(name) };
   }
-  append(...children) { this.children.push(...children); }
-  prepend(child) { this.children.unshift(child); }
+  append(...children) { this.children.push(...children); for(const child of children)child.parent=this; }
+  prepend(child) { this.children.unshift(child); child.parent=this; }
+  after(child) { this.parent.children.splice(this.parent.children.indexOf(this)+1,0,child); child.parent=this.parent; }
   insertAdjacentElement(position, child) {
     assert.equal(position, 'afterend');
     this.inserted = child;
   }
   setAttribute(name, value) { this.attributes[name] = value; }
-  addEventListener(type, listener) { this.events.set(type, listener); }
-  dispatchEvent(event) { this.events.get(event.type)?.(event); }
+  addEventListener(type, listener) { this.events.set(type, [...(this.events.get(type)||[]), listener]); }
+  dispatchEvent(event) { for(const listener of this.events.get(event.type)||[])listener(event); }
   click() { this.dispatchEvent({ type: 'click' }); }
 }
 
@@ -42,17 +43,18 @@ const document = {
   createElement: name => new Element(name)
 };
 const EvaApp = Object.fromEntries(
-  ['petSettings', 'petAppProfile', 'petMap', 'expandPetChat', 'closePetChat', 'petComposerDetails'].map(action => [action, () => calls.push(action)])
+  ['petSettings', 'petAppProfile', 'petMap', 'expandPetChat', 'closePetChat', 'petComposerDetails','minimizeChat'].map(action => [action, () => calls.push(action)])
 );
 const script = fs.readFileSync(path.join(__dirname, '../../app/src/main/assets/eva-pet/ui.js'), 'utf8');
 const window = {};
-const globals = { document, EvaApp, window, localStorage, Event, queueMicrotask,
+const globals = { document, EvaApp, window, localStorage, Event, queueMicrotask, MutationObserver:class{observe(){}},
   matchMedia: () => ({ matches:false }),
   uiIcon: icon => '<svg aria-hidden="true" data-icon="'+icon+'"></svg>' };
 vm.runInNewContext(script, globals);
 vm.runInNewContext(script, globals);
 assert.equal(head.children.length, 2);
-assert.equal(body.children.length, 1);
+assert.deepEqual(body.children.map(node=>node.id), ['eva-pet-header','eva-screen-actions','eva-minimize-chat']);
+document.getElementById('eva-minimize-chat').click();
 assert.equal(head.children[0].href, '/eva-pet-ui.css');
 assert.equal(head.children[1].href, '/eva-composer.css');
 assert.equal(settings.inserted.id, 'eva-pet-controls');
@@ -86,7 +88,7 @@ window.evaPetComposer(true, true);
 assert.equal(input.value, 'Черновик');
 mic.click();
 form.dispatchEvent(new Event('submit'));
-assert.deepEqual(calls, ['petSettings', 'petAppProfile', 'petMap', 'expandPetChat', 'closePetChat',
+assert.deepEqual(calls, ['minimizeChat','petSettings', 'petAppProfile', 'petMap', 'expandPetChat', 'closePetChat',
   'petComposerDetails', 'petComposerDetails']);
 const css = fs.readFileSync(path.join(__dirname, '../../app/src/main/assets/eva-pet/ui.css'), 'utf8');
 const formRule = css.match(/body\.eva-pet-chat #form\s*\{([^}]*)\}/);
