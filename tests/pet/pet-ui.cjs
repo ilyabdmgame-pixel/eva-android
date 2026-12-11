@@ -100,6 +100,9 @@ assert.deepEqual(parse('Сначала уточню.\nКак оформить?\n
   {question: 'Как оформить?', options: ['Список', 'Таблица'], text: 'Сначала уточню.'});
 assert.deepEqual(parse('```eva-poll\n{"question":"Где?","options":["Дома","В парке"]}\n```').options,
   ['Дома', 'В парке']);
+assert.deepEqual(parse('**Выбери вариант:**\n\n**1.** Дома\n\n**2.** В парке').options, ['Дома', 'В парке']);
+assert.deepEqual(parse('Куда?\nВарианты ответа:\n— В парк\n— Домой').options, ['В парк', 'Домой']);
+assert.deepEqual(parse('```eva-poll\r\n{"question":"Где?","options":["Тут","Там"]}\r\n```').options, ['Тут', 'Там']);
 assert.equal(parse('Порядок действий:\n1. Открыть\n2. Проверить'), null);
 assert.equal(parse('Как оформить?\n1. Единственный способ'), null);
 console.log('Pet UI: settings, CSP-compatible stylesheet, accessible controls and bridge actions OK');

@@ -217,3 +217,13 @@ button.device-entry:active{background:#d4e4e5}
 .layout-buttons button { display:inline-flex; align-items:center; justify-content:center; gap:5px; padding-inline:11px; }
 .layout-buttons .ui-icon { width:17px; height:17px; }
 @media(prefers-reduced-motion:reduce) { .pill,.tile,.app-options,.row { transition:none; } }
+
+/* Keep search reachable when scrolling through a long app list. */
+#sheet[data-page=apps] #app-search{
+ position:sticky;top:0;z-index:3;min-height:46px;font-size:16px;
+ box-shadow:0 3px 8px #11212124;
+}
+#sheet[data-page=apps] #app-search:focus{outline:2px solid #65bba4;outline-offset:-2px}
+#sheet[data-page=apps] .apps>.sub{grid-column:1/-1;text-align:center;padding:16px 0}
+#sheet[data-page=apps] .app-card:active{background:#75bcaa30}
+#sheet[data-page=apps] .app-card{scroll-margin-top:60px}

@@ -511,3 +511,14 @@ body.eva-model-portrait .avatar-figure { visibility:hidden; }
 #material-panel img.material-mark-image{max-height:48dvh;cursor:crosshair}
 #material-panel button,#materials-open{min-height:44px;margin:2px}
 @media(min-width:740px){#material-panel{inset:0 0 0 auto;width:34vw;max-height:100dvh;border-radius:0}.materials-visible #messages-viewport,.materials-visible #composer{margin-right:34vw}}
+
+#messages .agent strong{font-weight:700;color:#c0f2e4}
+#messages .agent :is(ul,ol){padding-inline-start:1.45em;margin:.4em 0;white-space:normal}
+#messages .agent li+li{margin-top:.45em}
+#messages .agent li::marker{color:#86d9c1;font-weight:650}
+#messages .agent code,#messages .agent pre{font: .91em/1.5 monospace;background:#0d151e;color:#ffe0ad;border-radius:6px}
+#messages .agent code{padding:.06em .23em}
+#messages .agent pre{padding:10px;overflow:auto;white-space:pre;margin:.5em 0}
+body:not(.eva-pet-chat):not(.eva-pet-compose) #messages-viewport{margin-top:max(48px,calc(env(safe-area-inset-top) + 42px))}
+#messages .saved-drafts{flex:none;align-self:flex-start;max-width:100%;overflow-wrap:anywhere}
+#messages .eva-poll-option,#messages .eva-poll-submit{min-height:44px;white-space:normal;overflow-wrap:anywhere}

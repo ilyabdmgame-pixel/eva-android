@@ -163,7 +163,18 @@ window.refreshApps=()=>{
   const next=JSON.parse(Desk.apps());
   if(!Array.isArray(next)||JSON.stringify(next)===JSON.stringify(apps)&&$('folders').childElementCount)return;
   apps=next;dock();folderBar();
-  if(sheet==='apps')drawer($('app-search')?.value||'');
+  if(sheet==='apps'){
+   const field=$('app-search');
+   const focused=field && document.activeElement===field;
+   const offset=$('content').scrollTop;
+   const cursor=field?.selectionStart;
+   drawer(field?.value||'');
+   if(focused){
+    $('app-search').focus({preventScroll:true});
+    $('app-search').setSelectionRange(cursor,cursor);
+   }
+   $('content').scrollTop=offset;
+  }
  }catch{}
 };
 function drawer(query=''){
@@ -184,13 +195,31 @@ function drawer(query=''){
   out.append(sections);
  }
  out.append(search,grid,foot);
+ const normalize=value=>value.trim().toLocaleLowerCase('ru').replaceAll('ё','е');
+ const assigned=pinMode||drawerSection==='all'?null:new Set(groups.flatMap(group=>group.keys));
+ const entries=apps.filter(app=>!assigned?.has(app.key)).map(app=>({
+  app,name:normalize(app.name),key:normalize(app.key),card:null
+ }));
+ search.enterKeyHint='go';
+ search.onkeydown=event=>{
+  if(event.key!=='Enter'||event.isComposing||pinMode||!search.value.trim())return;
+  const matches=grid.querySelectorAll('.app-card .app');
+  if(matches.length===1){event.preventDefault();matches[0].click()}
+ };
  function render(){
-  const assigned=pinMode||drawerSection==='all'?null:new Set(groups.flatMap(group=>group.keys));
-  const saved=pins(),q=search.value.trim().toLocaleLowerCase('ru');
-  const shown=apps.filter(app=>!assigned?.has(app.key)&&(app.name+' '+app.key).toLocaleLowerCase('ru').includes(q));
-  grid.replaceChildren();
-  for(const app of shown){
-   if(!pinMode){grid.append(appCard(app,()=>drawer(search.value)));continue}
+  const q=normalize(search.value);
+  const terms=q.split(/\s+/);
+  const shown=entries.filter(({name,key})=>terms.every(term=>name.includes(term)||key.includes(term)));
+  if(q)shown.sort((a,b)=>Number(b.name.startsWith(q))-Number(a.name.startsWith(q)));
+  const saved=pinMode?pins():[];
+  const fragment=document.createDocumentFragment();
+  for(const entry of shown){
+   const app=entry.app;
+   if(!pinMode){
+    if(!entry.card)entry.card=appCard(app,()=>drawer(search.value));
+    fragment.append(entry.card);
+    continue;
+   }
    const selected=saved.includes(app.key);
    const tile=appTile(app,()=>{
     const keys=pins(),index=keys.indexOf(app.key);
@@ -200,13 +229,14 @@ function drawer(query=''){
     limit.textContent='';localStorage.setItem('pins',JSON.stringify(keys));dock();render();
    });
    tile.setAttribute('aria-pressed',String(selected));
-   grid.append(tile);
+   fragment.append(tile);
   }
+  grid.replaceChildren(fragment);
   if(!grid.childElementCount)grid.append(node('p',q?'Ничего не найдено':'Здесь пока нет приложений','sub'));
  }
  const limit=node('p','','sub');limit.setAttribute('role','status');
  if(pinMode)out.insertBefore(limit,grid);
- search.oninput=render;render();
+ search.oninput=()=>{out.scrollTop=0;render()};render();
  foot.append(btn(pinMode?'Готово':'Настроить док','',()=>{pinMode=!pinMode;drawer(search.value)}));
  if(!pinMode)foot.append(
   btn('Недавние','',()=>{closeSheet();Desk.openRecentApps?.()}),

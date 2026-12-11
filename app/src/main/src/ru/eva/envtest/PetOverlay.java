@@ -2190,6 +2190,29 @@ final class PetOverlay {
             paint.setAlpha(255);
         }
 
+        // Animation frames and touch events can draw the sprite many times per interval.
+        // Keep only the earliest idle wake-up, even when the pose changes mid-frame.
+        private long idleWakeAt;
+        private final Runnable idleWake=()->{
+            idleWakeAt=0;
+            if(motionEnabled && isShown()) invalidate();
+        };
+
+        private void scheduleIdleFrame(long delay){
+            if(!motionEnabled || !isShown()) return;
+            long target=SystemClock.uptimeMillis()+delay;
+            if(idleWakeAt!=0 && idleWakeAt<=target) return;
+            if(idleWakeAt!=0) handler.removeCallbacks(idleWake);
+            idleWakeAt=target;
+            handler.postAtTime(idleWake,target);
+        }
+
+        @Override protected void onDetachedFromWindow(){
+            handler.removeCallbacks(idleWake);
+            idleWakeAt=0;
+            super.onDetachedFromWindow();
+        }
+
         final Rect personalCell=new Rect();
         private void drawPersonal(Canvas canvas,float width,float height,int row,long now){
             int column=PersonalPetPose.column(row,now-began,motionEnabled);
@@ -2200,7 +2223,7 @@ final class PetOverlay {
             float baseline=height*PetHomeMap.SOLE_CONTACT;
             dest.set(width*.5f-half,baseline-ch*scale,width*.5f+half,baseline);
             canvas.drawBitmap(personalAtlas,personalCell,dest,paint);
-            if(motionEnabled&&isShown()&&!composerVisible)postInvalidateDelayed(PersonalPetPose.interval(row));
+            if(!composerVisible) scheduleIdleFrame(PersonalPetPose.interval(row));
         }
 
         // Bend only the trouser legs to hold each planted shoe between artwork samples.
@@ -2305,7 +2328,7 @@ final class PetOverlay {
                 watchMesh[i+2]=FRAME_WIDTH;watchMesh[i+3]=y-rise;
             }
             canvas.drawBitmapMesh(watchBitmap,1,4,watchMesh,0,null,0,paint);
-            if(motionEnabled)postInvalidateDelayed(125);
+            scheduleIdleFrame(125);
         }
 
         private final Paint signalPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -2313,10 +2336,12 @@ final class PetOverlay {
             super.draw(canvas);
             long remaining=workSignalUntil-SystemClock.uptimeMillis();
             if(remaining<=0||touched||!appAllowsPlay())return;
-            float r=dp(9),cx=getWidth()*.72f,cy=Math.max(r,getHeight()*.18f);
-            signalPaint.setColor(0xff284443);
+            float r=dp(9),cx=getWidth()*.72f,cy=Math.max(r+dp(2),getHeight()*.18f);
+            signalPaint.setColor(0xe6111b24);
+            canvas.drawCircle(cx,cy,r+dp(2),signalPaint);
+            signalPaint.setColor(lastWorkWaiting?0xffffca80:0xff8be1ca);
             canvas.drawCircle(cx,cy,r,signalPaint);
-            signalPaint.setColor(0xffe3fff0);
+            signalPaint.setColor(0xff13232a);
             signalPaint.setTextAlign(Paint.Align.CENTER);
             signalPaint.setTextSize(r*1.45f);
             canvas.drawText(lastWorkWaiting?"?":"✓",cx,cy-(signalPaint.ascent()+signalPaint.descent())/2,signalPaint);
@@ -2428,7 +2453,7 @@ final class PetOverlay {
                 long swing=(chair.deployed?chair.seatedFor(now):now)%7200;
                 PetMotion.inBetween(pose,PetMotion.SEAT_SWING,PetMotion.GENERATED_FRAMES,
                     (1-(float)Math.cos(2*Math.PI*swing/7200))*4);
-                postInvalidateDelayed(67);
+                scheduleIdleFrame(67);
             }
             drawChair(canvas,w,h,phase,staging);
             float sitting=PetChair.sitting(phase);
