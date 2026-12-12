@@ -105,3 +105,19 @@ test('Android word boundaries reach only the active utterance and stop at cancel
   window.__nativeSpeechRange(id,0,1);
   assert.deepEqual(boundaries,[['word',2,5]]);
 });
+
+test('speech joins adjacent vowels through weak consonants and rests on punctuation',()=>{
+  const {speechTrack,speechPose}=portrait;
+  const line=speechTrack('ота,мф🙂');
+  const at=(i,t=.5)=>{const c=line.cues[i];return speechPose(line,c.begin+t*(c.end-c.begin));};
+  assert.equal(at(1,.15).row,2);
+  assert.equal(at(1,.85).row,0);
+  assert.equal(at(3),null);
+  assert.equal(at(4).row,4);
+  assert.equal(at(5).row,5);
+  assert.equal(at(6),null);
+  assert.equal(speechPose(line,line.duration),null);
+  assert.equal(speechPose(null,0),null);
+  assert.ok(at(0,.01).opening<at(0,.5).opening);
+  assert.ok(at(2,.99).opening<at(2,.01).opening);
+});

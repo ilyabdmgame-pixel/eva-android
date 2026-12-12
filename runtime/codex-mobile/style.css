@@ -448,6 +448,15 @@ body #voice-output{right:max(10px,env(safe-area-inset-right));left:auto}
 .avatar-drawn .avatar-talking { clip-path:ellipse(12% 3.6% at 50% 34.7%); }
 .avatar-drawn .avatar-cel { position:absolute; left:26%; top:19.5%; width:48.5%; height:19.5%; background-size:400% 300%; background-repeat:no-repeat; z-index:8; }
 .avatar-drawn .avatar-cel-lids { z-index:9; }
+/* Keep eyebrows, blush and lips from the held expression between frames. */
+.avatar-drawn[data-expression] .avatar-cel-lids {
+  mask-image:linear-gradient(transparent 15%,#000 26% 48%,transparent 55%);
+}
+@media (prefers-reduced-motion:no-preference) {
+  .avatar-drawn[data-greeting="wink"] .avatar-front-surface { transform:translate(.48%,.35%) rotate(2.2deg); transition-duration:.42s; }
+  .avatar-drawn[data-greeting="tease"] .avatar-front-surface { transform:translate(-.6%,-.12%) rotate(-1.6deg); }
+  .avatar-drawn[data-greeting="blush"] .avatar-front-surface { transform:translate(.4%,.72%) rotate(.95deg); }
+}
 .avatar-drawn .avatar-mouth-patch { background-size:600% 600%; z-index:10; transition:none; }
 .avatar-drawn .avatar-cel[hidden],.avatar-cel-arm[hidden] { display:none!important; }
 .avatar-drawn .avatar-cel-arm { position:absolute; inset:0; }

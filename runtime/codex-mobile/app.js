@@ -1150,18 +1150,17 @@ async function startAvatarMouth(){
      if(!voiceIsAudible||reducedMotion.matches||!mouthVisible()){stopAvatarMouth();return}
      const plan=avatarSpeech,analyser=voiceAnalyser;
      const position=plan?plan.anchor+(performance.now()-plan.started)/plan.msPerUnit:0;
-     const cue=window.EvaPortrait.speechCue(plan?.track,position);
-     const progress=cue?(position-cue.begin)/(cue.end-cue.begin):0;
-     let target=cue?cue.strength*(.38+.62*Math.sin(Math.PI*progress)):0;
+     const pose=window.EvaPortrait.speechPose(plan?.track,position);
+     let target=pose?.opening??0;
      if(analyser){
        if(audio?.length!==analyser.fftSize)audio=new Uint8Array(analyser.fftSize);
        analyser.getByteTimeDomainData(audio);
        let sum=0;
        for(const sample of audio){const x=(sample-128)/128;sum+=x*x}
-       target=(cue?.strength||0)*Math.max(0,Math.min(1,(Math.sqrt(sum/audio.length)-.010)/.080));
+       target=(pose?.strength||0)*Math.max(0,Math.min(1,(Math.sqrt(sum/audio.length)-.010)/.080));
      }
      opening+=(target-opening)*(target>opening?.58:.42);
-     setMouth(cue&&cue.shape>=0?cue.shape/2:-1,Math.round(Math.min(1,opening)*5));
+     setMouth(pose?.row??-1,Math.round(Math.min(1,opening)*5));
      mouthTimer=setTimeout(step,1000/30);
    };
    step();
@@ -1228,9 +1227,19 @@ function bindAvatarFrames(){
 reducedMotion.addEventListener('change',syncPortraitMotion);
 $('input').addEventListener('input',event=>{if(event.target.value.trim())chatPortrait.noticeTyping()});
 
-// A tap gets a small smile; thinking expression follows the active task.
+// The stock portrait owns its own tap sequence. Custom models still use the happy state.
 let avatarHappyTimer;
-document.querySelector('.avatar-figure').addEventListener('click',()=>{if(busy||convoSpeaking)return;chatPortrait.wave();avatarStage.classList.remove('avatar-is-reading');avatarStage.classList.add('avatar-is-happy');clearTimeout(avatarHappyTimer);avatarHappyTimer=setTimeout(()=>avatarStage.classList.remove('avatar-is-happy'),4500)});
+document.querySelector('.avatar-figure').addEventListener('click',()=>{
+ if(busy||convoSpeaking||voiceIsAudible||avatarPreviewActive)return;
+ if(window.EvaPortrait.stockEnabled()){
+   if(chatPortrait.greet())clearTimeout(avatarHappyTimer);
+ }
+ else {
+   avatarStage.classList.add('avatar-is-happy');
+   clearTimeout(avatarHappyTimer);
+   avatarHappyTimer=setTimeout(()=>avatarStage.classList.remove('avatar-is-happy'),4500);
+ }
+});
 
 // Tap an empty area of the conversation to interact with the portrait.
 $('messages').addEventListener('click',event=>{if(event.target===$('messages')&&!avatarStage.hidden&&!window.getSelection()?.toString())document.querySelector('.avatar-figure').click()});

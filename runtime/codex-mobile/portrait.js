@@ -14,9 +14,17 @@
     if(ms<138)return lastFace;
     return Math.round(lastFace*(1-ease((ms-138)/162)));
   }
+  // Overlay the painted lids only on held expressions with both eyes open.
+  const blinkFaces=new Set(['warm','curious','thinking','confident','shy','sly','skeptical','sad','pout','confused','annoyed']);
+  const greetings=[
+    {name:'wave',face:'warm',hold:1850},
+    {name:'wink',face:'wink',hold:340},
+    {name:'tease',face:'sly',hold:1080},
+    {name:'blush',face:'shy',hold:1220}
+  ];
   const idleBeats = {
     glance: {face:'glance', amount:1, hold:1050},
-    nod: {hold:840},
+    nod: {face:'warm',amount:.34,hold:940},
     smile: {face:'warm', amount:.52, hold:1450},
     settle: {hold:1700},
     tilt: {hold:1320}
@@ -83,12 +91,38 @@
     let idleTimer=null, blinkTimer=null, idle='', lastIdle='', lastTyping=-Infinity, doubleBlink=false;
     let gesture='', gestureStill=false, gestureImage=null, pendingGesture=null, gestureTimer=null, nextGestureAt=0, lastGesture='';
     let previewBlinkPending=false;
+    let greeting=null, greetingTimer=null, tapCount=0, tappedAt=-Infinity;
+    function endGreeting(){
+      clearTimeout(greetingTimer);greetingTimer=null;greeting=null;
+      delete stage.dataset.greeting;delete stage.dataset.greetingHeld;
+    }
+    function releaseGreeting(){
+      endGreeting();cancelWave();sync();
+    }
+    function greet(){
+      if(!visible()||foregroundPose()||document.body.classList.contains('avatar-preview-active'))return;
+      const now=performance.now();
+      if(now-tappedAt<480)return;
+      if(now-tappedAt>45000)tapCount=0;
+      tappedAt=now;
+      stopIdle();endGreeting();cancelWave();clearBlink();override='';
+      greeting=greetings[tapCount++%greetings.length];
+      stage.dataset.greeting=greeting.name;
+      // The expression may still be unwinding or waiting for the atlas to decode.
+      // Give it its full hold time only once its final frame is painted.
+      greetingTimer=setTimeout(releaseGreeting,5000);
+      if(greeting.name==='wave')wave();
+      else sync();
+      return true;
+    }
     const bag=[];
     const autonomous=()=>visible()&&!motion.matches&&!document.body.classList.contains('avatar-preview-active');
     const foregroundPose=()=>activity()||stage.matches('.avatar-speaking,.avatar-listening,.avatar-thinking,.avatar-is-happy,.avatar-is-surprised');
-    const canIdle=()=>autonomous()&&!foregroundPose()&&!override&&!wavePending&&waveStarted===null;
+    const canIdle=()=>autonomous()&&!foregroundPose()&&!greeting&&!override&&!wavePending&&waveStarted===null;
     const blinkPose=()=>stage.matches('.avatar-is-reading,.avatar-is-working,.avatar-is-searching');
-    const canBlink=()=>visible()&&!motion.matches&&!override&&!requested&&!current&&!gesture&&waveStarted===null&&!wavePending&&(!activity()||blinkPose());
+    const blinkReady=()=>!current?!requested&&!override:
+      current===requested&&position===goal&&goal>0&&blinkFaces.has(current);
+    const canBlink=()=>visible()&&!motion.matches&&blinkReady()&&!gesture&&waveStarted===null&&!wavePending&&(!activity()||blinkPose());
     function clearBlink(){
       ++blinkId;blinkStarted=null;lids.hidden=true;delete stage.dataset.blinkFrame;stage.style.removeProperty('--cel-lid-edge');
     }
@@ -165,7 +199,7 @@
       blinkTimer=setTimeout(nextBlink,doubleBlink?375:2400+Math.random()*3200);
     }
     function reset(){
-      stopIdle();clearTimeout(blinkTimer);blinkTimer=null;doubleBlink=false;clearBlink();
+      endGreeting();stopIdle();clearTimeout(blinkTimer);blinkTimer=null;doubleBlink=false;clearBlink();
       dropBodyArt();showGesture('');nextGestureAt=0;previewBlinkPending=false;
       clearTimeout(stillTimer);++serial;++waveId;requested=current=override='';position=goal=0;waveStarted=null;wavePending=false;
       face.hidden=lids.hidden=waving.hidden=true;figure.classList.remove('avatar-waving');
@@ -183,6 +217,11 @@
           const step=motion.matches?1:delta/travel;
           position+=Math.sign(goal-position)*Math.min(step,Math.abs(goal-position));
           if(position>0){setFrame(face,current,Math.round(ease(position)*lastFace),4,3);stage.dataset.expression=current;}
+          if(greeting?.face===current&&position===1&&goal===1&&!stage.dataset.greetingHeld){
+            stage.dataset.greetingHeld='1';
+            clearTimeout(greetingTimer);
+            greetingTimer=setTimeout(releaseGreeting,greeting.hold);
+          }
           if(position===0&&goal===0){
             face.hidden=true;current='';delete stage.dataset.expression;
             if(requested)enter(requested);
@@ -214,14 +253,18 @@
     }
     function choose(name,amount=1){
       if(requested===name&&requestedAmount===amount)return;
+      if(blinkStarted!==null)clearBlink();
       requested=name;requestedAmount=amount;++serial;
-      if(name){clearBlink();previewBlinkPending=false;}
+      if(name)previewBlinkPending=false;
       if(current&&current===name){goal=amount;faceAt=performance.now();wake();}
       else if(current){goal=0;faceAt=performance.now();wake();}
       else if(name)enter(name);
     }
     function sync(){
       if(!visible()){reset();return;}
+      if(greeting&&(foregroundPose()||override||document.body.classList.contains('avatar-preview-active'))){
+        endGreeting();cancelWave();
+      }
       syncBodyArt();
       if(canIdle()){
         if(!nextGestureAt)nextGestureAt=performance.now()+6500+Math.random()*3500;
@@ -238,7 +281,7 @@
         if(wavePending||waveStarted!==null)cancelWave();
         choose('');return;
       }
-      const primary=override||(cl.contains('avatar-is-happy')?'warm':cl.contains('avatar-is-surprised')?'surprised':cl.contains('avatar-thinking')?'thinking':cl.contains('avatar-listening')?'curious':cl.contains('avatar-preview-glance')?'glance':'');
+      const primary=override||greeting?.face||(cl.contains('avatar-is-happy')?'warm':cl.contains('avatar-is-surprised')?'surprised':cl.contains('avatar-thinking')?'thinking':cl.contains('avatar-listening')?'curious':cl.contains('avatar-preview-glance')?'glance':'');
       const beat=idleBeats[idle];
       choose(primary||beat?.face||'',primary?1:(beat?.amount??1));
     }
@@ -262,7 +305,7 @@
       wavePending=false;waveStarted=performance.now();wake();if(motion.matches)stillTimer=setTimeout(()=>{cancelWave();sync();},920);
     }
     function emote(name){override=faceName(name);sync();}
-    function clear(){override='';previewBlinkPending=false;clearBlink();cancelWave();sync();}
+    function clear(){endGreeting();override='';previewBlinkPending=false;clearBlink();cancelWave();sync();}
     stage.classList.add('avatar-drawn');stage.dataset.portraitRenderer='cels';
     new MutationObserver(sync).observe(stage,{attributes:true,attributeFilter:['class','hidden']});
     new MutationObserver(sync).observe(document.body,{attributes:true,attributeFilter:['class']});
@@ -271,7 +314,7 @@
     document.addEventListener('eva-personal-portrait',sync);
     document.addEventListener('eva-model-portrait',sync);
     window.addEventListener('pagehide',reset);window.addEventListener('pageshow',sync);sync();
-    return {emote,clear,blink,wave,noticeTyping};
+    return {emote,clear,blink,wave,greet,noticeTyping};
   }
   function stockEnabled(){
     const mode=document.documentElement.dataset.evaCustomPortrait;
@@ -289,11 +332,11 @@
     let duration = 0, offset = 0;
     for (const letter of text.toLowerCase()) {
       const pair = groups.findIndex(group => group.includes(letter));
-      const rest = /[\s.,!?;:…—–-]/u.test(letter);
+      const rest = !/[\p{L}\p{N}]/u.test(letter);
       const weight = rest ? (/[.!?…]/u.test(letter) ? 2.8 : /[,;:—–]/u.test(letter) ? 1.6 : .58) : pair < 0 ? .68 : pair >= 4 ? .8 : 1.2;
       const begin = duration;
       duration += weight;
-      cues.push({offset, begin, end:duration, shape:rest ? -1 : pair < 0 ? 2 : pair * 2,
+      cues.push({index:cues.length,soft:!rest&&pair<0,offset, begin, end:duration, shape:rest ? -1 : pair < 0 ? 2 : pair * 2,
         strength:rest ? 0 : pair < 0 ? .35 : pair >= 4 ? .65 : 1});
       byOffset.set(offset,cues[cues.length-1]);
       offset += letter.length;
@@ -312,7 +355,25 @@
     return track.cues[low] || null;
   }
 
-  const api = {mount,stockEnabled,faceName,poses,blinkAt,waveFrame,nextIdleBeat,gestureTime,speechTrack,speechCue};
+  // Carry the nearest vowel across weak consonants within a word. Explicit
+  // lip closures (м/б/п) and labiodentals (в/ф) always keep their own pose.
+  function speechPose(track,position){
+    const cue=speechCue(track,position);
+    if(!cue||cue.shape<0)return null;
+    const i=cue.index, local=(position-cue.begin)/(cue.end-cue.begin);
+    const prev=track.cues[i-1],next=track.cues[i+1];
+    let shape=cue.shape;
+    if(cue.soft){
+      const neighbors=local<.5?[prev,next]:[next,prev];
+      const vowel=neighbors.find(c=>c&&!c.soft&&c.shape>=0&&c.shape<8);
+      if(vowel)shape=vowel.shape;
+    }
+    const edge=local<.5?prev:next;
+    const floor=edge?.shape>=0 ? .54 : .12;
+    return {row:shape/2,strength:cue.strength,
+      opening:cue.strength*(floor+(1-floor)*Math.sin(Math.PI*local))};
+  }
+  const api = {speechPose,mount,stockEnabled,faceName,poses,blinkAt,waveFrame,nextIdleBeat,gestureTime,speechTrack,speechCue};
   root.EvaPortrait = api;
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(globalThis);
