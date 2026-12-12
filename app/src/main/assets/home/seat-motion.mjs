@@ -44,7 +44,7 @@ function bedSample(seat,amount,complete){
 export function roomSeat(fixture,walk,pillow=null,asleep=false){
  const bed=fixture.kind==='bed';
  const office=fixture.kind==='streamChair';
- const reversed=office!==Boolean(fixture.back);
+ const reversed=Boolean(office||bed&&fixture.turned)!==Boolean(fixture.back);
  const alongU=Boolean(fixture.turned)!==bed;
  const sign=reversed?-1:1;
  const front=alongU?'u':'v';
@@ -56,8 +56,9 @@ export function roomSeat(fixture,walk,pillow=null,asleep=false){
  const entry=asleep?bedRest(fixture,null,false):at;
  const standing={u:entry.u,v:entry.v};
  const across=alongU?'v':'u',width=alongU?'d':'w';
- const approaches=office?[1,-1].map(side=>({...standing,[across]:at[across]+side*(fixture[width]/2+.20)})):
-   [{...standing,[front]:fixture[front]+(sign>0?fixture[size]+.20:-.20)}];
+ const gap=Math.max(.20,(walk.clearance??0)+.04);
+ const approaches=office?[1,-1].map(side=>({...standing,[across]:at[across]+side*(fixture[width]/2+gap)})):
+   [{...standing,[front]:fixture[front]+(sign>0?fixture[size]+gap:-gap)}];
  const stand=approaches.find(p=>!walk.blocked(p)&&walk.clear(p,entry,fixture.id));
  if(asleep&&!walk.clear(entry,at,fixture.id))return null;
  if(!stand)return null;

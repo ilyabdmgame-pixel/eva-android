@@ -60,7 +60,8 @@ export const roomFurnishings=[
    ...legs(.61,.35,1.40),...[.12,.54,.96,1.38].map(z=>part(0,0,z,.61,.35,.045,walnut)),
    part(.09,.08,.588,.25,.19,.13,[.64,.61,.54],'cloth')
  ]),
- item(711,'Платяной шкаф','Мебель',.94,.49,'wardrobe',[],{surfaceHeight:1.77})
+ item(711,'Платяной шкаф','Мебель',.94,.49,'wardrobe',[],{surfaceHeight:1.77}),
+ item(712,'Орнаментальный ковёр','Декор',2.94,1.94,'floorDecor',[],{solid:false})
 ];
 
 export function drawFloorDecor(renderer,o){
@@ -75,6 +76,9 @@ export function drawFloorDecor(renderer,o){
    band(0,y,.032+tail,y+.011,.012,warp,'room-linen');
    band(w-.032-tail,y,w,y+.011,.012,warp,'room-linen');
  }
+ if((o.model??o.id)===712){
+   band(.035,0,w-.035,d,.018,[.51,.59,.46],'room-rug');return;
+ }
  band(.035,0,w-.035,d,.017,teal,'room-runner');
  for(const side of [0,1]){
    const edge=x=>side?w-x:x;
@@ -87,7 +91,7 @@ export function drawFloorDecor(renderer,o){
 
 const furniturePreviews=new Map();
 let catalogPixels,catalogLoading;
-function warmCatalogTexture(){
+export function warmCatalogTexture(){
  if(!catalogLoading&&typeof Image!=='undefined'){
    const image=new Image();
    catalogLoading=new Promise(resolve=>{
@@ -134,7 +138,7 @@ export function roomDesk(fixture){
 const bezel=[.32,.34,.36],stand=[.49,.46,.41],keycaps=[.55,.54,.51];
 
 export function computerLayout(fixture){
- const frame=fixtureFrame(fixture);
+ const frame=fixtureFrame({w:fixture.turned?.51:1.10,d:fixture.turned?1.10:.51,...fixture});
  return (x,y,height)=>{
    const [u,v,z]=frame.point(x,y,height);
    return {u,v,z};
@@ -176,19 +180,20 @@ const reject=(a,axis)=>sub(a,scale(axis,dot(a,axis)));
 
 export function computerArms(actor,fixture,gesture){
  const front=fixture.turned?'u':'v',across=fixture.turned?'v':'u';
+ const fs=fixture.back?-1:1,rs=(fixture.turned?-1:1)*fs;
  return [gesture.left,gesture.right].map(({point,reach,bend=0,mouse=0},index)=>{
    const side=index===0?-1:1;
-   const shoulder={...actor,[across]:actor[across]+side*.118,[front]:actor[front]-.060,z:actor.z+.405};
-   const rest={...shoulder,[front]:shoulder[front]-.16,[across]:shoulder[across]+side*.033,z:actor.z+.175};
+   const shoulder={...actor,[across]:actor[across]+rs*side*.118,[front]:actor[front]-fs*.060,z:actor.z+.405};
+   const rest={...shoulder,[front]:shoulder[front]-fs*.16,[across]:shoulder[across]+rs*side*.033,z:actor.z+.175};
    const origin=vec(shoulder);
    const wrist=add(vec(rest),scale(sub(vec(point),vec(rest)),reach));
    const delta=sub(wrist,origin),length=Math.hypot(...delta);
-   const forward=fixture.turned?[-1,0,0]:[0,-1,0];
+   const forward=fixture.turned?[-fs,0,0]:[0,-fs,0];
    const axis=length>1e-6?scale(delta,1/length):forward;
    const upper=.279,forearm=.271;
    const distance=Math.max(.035,Math.min(upper+forearm-.007,length));
    const along=(upper**2-forearm**2+distance**2)/(2*distance);
-   const pole=fixture.turned?[.12,side*.37,-1]:[side*.37,.12,-1];
+   const pole=fixture.turned?[fs*.12,rs*side*.37,-1]:[rs*side*.37,fs*.12,-1];
    const normal=reject(pole,axis);
    const outside=unit(Math.hypot(...normal)<1e-6?reject(forward,axis):normal);
    const elbow=add(add(origin,scale(axis,along)),scale(outside,Math.sqrt(upper**2-along**2)));
@@ -231,9 +236,10 @@ export function drawComputerArms(renderer,actor,fixture,gesture,id=0){
      [[.053,.049],[.043,.042],[.041,.040],[.039,.036],[.032,.029],[.026,.024]],
      [sleeve,sleeve,sleeve,sleeve,cuff]);
    const pitch=-.27-.06*mouse-.10*bend;
-   const fingerAxis=unit(fixture.turned?[-1,.04,pitch]:[.04,-1,pitch]);
+   const fs=fixture.back?-1:1,rs=(fixture.turned?-1:1)*fs;
+   const fingerAxis=unit(fixture.turned?[-fs,.04*rs,pitch]:[.04*rs,-fs,pitch]);
    const relaxed=unit(add(scale(forearm,1-reach),scale(fingerAxis,reach)));
-   const palmAxis=fixture.turned?[0,1,0]:[1,0,0];
+   const palmAxis=fixture.turned?[0,rs,0]:[rs,0,0];
    tube([c,add(c,scale(relaxed,.038)),add(c,scale(relaxed,.069)),add(c,scale(relaxed,.079))],
      [forearm,relaxed,relaxed,relaxed],palmAxis,
      [[.024,.019],[.030,.018],[.015,.009],[0,0]],[palm,palm,tips]);

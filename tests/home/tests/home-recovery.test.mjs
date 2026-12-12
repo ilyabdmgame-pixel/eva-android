@@ -38,7 +38,7 @@ test('returning from Android overview clears a stale modal lock even when its lo
 test('the same device monitor opens from the desktop or menu and accepts Android measurements',()=>{
  const elements=new Map(),requests=[];
  const make=()=>{
-   const item={children:[],dataset:{},hidden:false,attributes:{},classList:{},
+   const item={children:[],dataset:{},isConnected:true,hidden:false,attributes:{},classList:{},
      append(...children){this.children.push(...children);},
      replaceChildren(...children){this.children=children;},
      setAttribute(key,value){this.attributes[key]=value;},
@@ -48,7 +48,7 @@ test('the same device monitor opens from the desktop or menu and accepts Android
  };
  const get=id=>{if(!elements.has(id))elements.set(id,make());return elements.get(id);};
  const context={
-   window:{},document:{hidden:false,addEventListener(){}},sheet:'',
+   window:{},EvaIcons:{html:()=>''},document:{hidden:false,addEventListener(){}},sheet:'',
    $:get,apps:[],node:(tag,text)=>Object.assign(make(),{textContent:text}),
    btn:(text,cls,fn)=>Object.assign(make(),{textContent:text,click:fn}),
    menuSection:make,showSheet(id){context.sheet=id;return get('content');},
@@ -59,7 +59,9 @@ test('the same device monitor opens from the desktop or menu and accepts Android
  vm.createContext(context);
  const source=readFileSync(new URL('../../../app/src/main/assets/home/monitor.js',import.meta.url),'utf8');
  vm.runInContext(source,context);
- get('device-monitor').click();
+ assert.equal(requests.at(-1).tab,'phone');
+ assert.equal(get('inline-monitor').children[1].children.length,3);
+ get('device-monitor').onclick();
  assert.equal(context.sheet,'device-monitor');
  const first=requests.at(-1);
  context.evaDeviceSnapshot(first.id,{battery:74,batteryTemp:32.5,memoryFree:1e9,memoryTotal:4e9});
@@ -68,7 +70,7 @@ test('the same device monitor opens from the desktop or menu and accepts Android
  context.sheet='';
  context.openDeviceMonitor();
  assert.equal(context.sheet,'device-monitor');
- const tabs=get('content').children[0].children;
+ const tabs=get('content').children[1].children;
  tabs[1].click();assert.equal(requests.at(-1).tab,'apps');
  tabs[2].click();assert.equal(requests.at(-1).tab,'services');
 });

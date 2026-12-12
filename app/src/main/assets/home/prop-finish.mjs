@@ -53,10 +53,10 @@ export function finishFixture(object) {
 }
 
 // Swap the two ground axes, including the physical mesh and approach face.
-export function turnFixture(o){
+export function turnFixture(o,volumetric=false){
   const opposite={'down-left':'down-right','down-right':'down-left','up-left':'up-right','up-right':'up-left'};
   return {...o,turned:!o.turned,w:o.d,d:o.w,artFlip:!o.artFlip,alongV:!o.alongV,
-    parts:o.parts.map(p=>({...p,u:p.v,v:p.u,a:p.b,b:p.a})),
+    parts:o.parts.map(p=>({...p,u:p.v,v:volumetric?o.w-p.u-p.a:p.u,a:p.b,b:p.a})),
     seatDirection:opposite[o.seatDirection||'down-left'],approach:null};
 }
 const reverseArt=new Set(['desk-chair','iron-bench','boardwalk-bench','art-easel','house-stove','house-basin','house-fridge','house-toilet','house-shower','house-screen','studio-cabinet','vinyl-shelf']);
@@ -67,12 +67,13 @@ export function halfTurn(o){
    seatDirection:opposite[o.seatDirection||'down-left'],approach:null};
 }
 export function restoreTurn(o,record,volumetric=false){
- if(record?.turned)o=turnFixture(o);
+ if(record?.turned)o=turnFixture(o,volumetric);
  return record?.back&&(volumetric||hasReverse(o))?halfTurn(o):o;
 }
 export function nextTurn(o,volumetric=false){
- const result=turnFixture(o);
- return o.turned&&(volumetric||hasReverse(o))?halfTurn(result):result;
+ const result=turnFixture(o,volumetric);
+ if(volumetric)return {...result,back:Boolean(o.back)!==Boolean(o.turned)};
+ return o.turned&&hasReverse(o)?halfTurn(result):result;
 }
 export function seatFront(o,gap=.28){
  const side=o.back?-1:1;

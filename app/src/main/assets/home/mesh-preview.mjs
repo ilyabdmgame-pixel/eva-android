@@ -67,6 +67,7 @@ export function rasterMesh(faces,view,pixels,sample=null,ids=null){
       }
     }
   }
+  return depths;
 }
 
 const mirror=x=>1-Math.abs(((x%2)+2)%2-1);

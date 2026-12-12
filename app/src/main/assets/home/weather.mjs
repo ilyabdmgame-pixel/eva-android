@@ -36,12 +36,19 @@ export function climateAt(instant,options={}){
   const slot=local.year*4100+local.month*340+local.day*9+Math.floor((local.hour*60+local.minute)/180);
   const natural=weighted[season][roll(slot)%weighted[season].length];
   const weather=Object.hasOwn(weathers,options.weather)?options.weather:natural;
-  const daylight=(()=>{
-    const hour=local.hour+local.minute/60;
-    const day=({winter:[8.7,16.3],spring:[6,19.4],summer:[4.4,22],autumn:[7,18]})[season];
-    return Math.max(0,Math.min(1,(hour-day[0]+1)/1.7,(day[1]+1.15-hour)/1.75));
-  })();
-  return {season,weather,daylight,slot};
+  const hour=local.hour+local.minute/60;
+  const [rise,set]=({winter:[8.7,16.3],spring:[6,19.4],summer:[4.4,22],autumn:[7,18]})[season];
+  const daylight=Math.max(0,Math.min(1,(hour-rise+1)/1.7,(set+1.15-hour)/1.75));
+  const sunPosition=Math.max(0,Math.min(1,(hour-rise)/(set-rise)));
+  return {season,weather,daylight,sunPosition,slot};
+}
+
+// Direction is measured per metre from the window into the room.
+export function windowSun({weather,season,sunPosition=.5,daylight}){
+  const high=Math.sin(Math.PI*sunPosition);
+  const height=({winter:.64,spring:.85,summer:1.04,autumn:.77})[season];
+  return {across:(sunPosition-.5)*1.12,drop:.39+height*high,
+    strength:weather==='clear'&&sunPosition>0&&sunPosition<1?daylight*Math.min(1,high*4):0};
 }
 export function paletteFor(climate,outside){
   const outdoor=weathers[climate.weather].light;

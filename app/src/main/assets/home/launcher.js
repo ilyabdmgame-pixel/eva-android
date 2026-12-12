@@ -78,18 +78,13 @@ $('sheet').addEventListener('keydown',event=>{
  }
 });
 function icon(app){const i=node('img',null);i.alt='';i.loading='lazy';i.src='/icon?id='+encodeURIComponent(app.key);return i}
-function pins(){
- const raw=localStorage.getItem('pins');if(raw!==null){try{return JSON.parse(raw).filter(k=>apps.some(a=>a.key===k)).slice(0,4)}catch{}}
- const selected=[];
- for(const re of [/dialer|contacts.*dial/i,/messaging|mms|telegram/i,/camera/i,/chrome|browser/i]){
-  const a=apps.find(x=>re.test(x.key)&&!selected.includes(x.key));if(a)selected.push(a.key);
- }
- for(const a of apps)if(selected.length<4&&!selected.includes(a.key))selected.push(a.key);
- return selected;
-}
 function dock(){
  const dest=$('favorites');dest.replaceChildren();
- for(const k of pins()){const a=apps.find(x=>x.key===k);if(!a)continue;const b=btn(null,'fav',()=>Desk.open(k));b.setAttribute('aria-label',a.name);b.append(icon(a));dest.append(b)}
+ const paths={phone:'M5 3l4 4-2 3c1.7 3.2 3.7 5.2 7 7l3-2 4 4c-1 3-3 3-6 2C8 18 2 11 2 6z',sms:'M3 4h18v13H10l-5 4v-4H3z M7 10h1m3 0h1m3 0h1',camera:'M3 7h4l2-3h6l2 3h4v13H3z M15.5 13a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0'};
+ for(const [slot,title] of [['camera','Камера'],['phone','Вызовы'],['sms','Сообщения']]){
+   const b=btn(null,'fav',()=>Desk.quickApp(slot));b.dataset.slot=slot;b.setAttribute('aria-label',title);
+   b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="'+paths[slot]+'"/></svg>';dest.append(b);
+ }
 }
 function launchApp(app){
  closeSheet();
@@ -178,8 +173,7 @@ window.refreshApps=()=>{
  }catch{}
 };
 function drawer(query=''){
- const out=showSheet('apps',pinMode?'Значки в доке':'Приложения');
- if(pinMode)out.append(node('p','До четырёх значков. Касание добавляет или снимает значок.','sub'));
+ const out=showSheet('apps','Приложения');
  const search=node('input',null);
  search.id='app-search';search.type='search';search.value=query;
  search.placeholder='Найти приложение';search.setAttribute('aria-label','Найти приложение');
@@ -211,34 +205,17 @@ function drawer(query=''){
   const terms=q.split(/\s+/);
   const shown=entries.filter(({name,key})=>terms.every(term=>name.includes(term)||key.includes(term)));
   if(q)shown.sort((a,b)=>Number(b.name.startsWith(q))-Number(a.name.startsWith(q)));
-  const saved=pinMode?pins():[];
   const fragment=document.createDocumentFragment();
   for(const entry of shown){
    const app=entry.app;
-   if(!pinMode){
-    if(!entry.card)entry.card=appCard(app,()=>drawer(search.value));
-    fragment.append(entry.card);
-    continue;
-   }
-   const selected=saved.includes(app.key);
-   const tile=appTile(app,()=>{
-    const keys=pins(),index=keys.indexOf(app.key);
-    if(index>=0)keys.splice(index,1);
-    else if(keys.length<4)keys.push(app.key);
-    else{limit.textContent='Сначала сними один значок';return}
-    limit.textContent='';localStorage.setItem('pins',JSON.stringify(keys));dock();render();
-   });
-   tile.setAttribute('aria-pressed',String(selected));
-   fragment.append(tile);
+   if(!entry.card)entry.card=appCard(app,()=>drawer(search.value));
+   fragment.append(entry.card);
   }
   grid.replaceChildren(fragment);
   if(!grid.childElementCount)grid.append(node('p',q?'Ничего не найдено':'Здесь пока нет приложений','sub'));
  }
- const limit=node('p','','sub');limit.setAttribute('role','status');
- if(pinMode)out.insertBefore(limit,grid);
  search.oninput=()=>{out.scrollTop=0;render()};render();
- foot.append(btn(pinMode?'Готово':'Настроить док','',()=>{pinMode=!pinMode;drawer(search.value)}));
- if(!pinMode)foot.append(
+ foot.append(btn('Новая папка','',()=>nameFolder(-1)),
   btn('Недавние','',()=>{closeSheet();Desk.openRecentApps?.()}),
   btn('Настройки рабочего стола','',phoneTheme));
 }

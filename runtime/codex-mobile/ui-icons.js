@@ -3,6 +3,21 @@
 (function (root) {
   // One stroke and accent system for small controls on the launcher, chat and compact voice window.
   const shapes = {
+    spark: '<path fill="currentColor" stroke="none" d="M10 3c1.6 6.7 2.8 7.8 9 9.5-6.2 1.5-7.5 2.9-9 9.5C8.5 15.4 7 14 1 12.5 7 10.8 8.5 9.7 10 3Z"/><path class="ui-icon-accent" d="M19 2v6m-3-3h6M19.5 17v3.5m-1.75-1.75h3.5"/>',
+    waveform: '<path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4" stroke-width="2.1"/>',
+    terminal: '<path d="m4 6 6 6-6 6m8 0h8" stroke-width="2.1"/>',
+    sun: '<circle cx="12" cy="12" r="4.6" fill="currentColor" fill-opacity=".26"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/>',
+    rain: '<path d="M6 14a4 4 0 1 1 1-7.85 5.8 5.8 0 0 1 11 2.4A3 3 0 0 1 19 14H6Z"/><path class="ui-icon-accent" d="m7 17-1 2m6-2-2 4m7-4-1 2"/>',
+    snow: '<path d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M9 4l3 2 3-2M9 20l3-2 3 2M4 10.5l2.8-1.6V5.8M4 13.5l2.8 1.6v3.1m13.2-7.7-2.8-1.6V5.8m2.8 7.7-2.8 1.6v3.1"/>',
+    wind: '<path d="M3 9h11a3 3 0 1 0-3-3m-7 7h15a2.3 2.3 0 1 0-2-3.5M7 17h6a2.2 2.2 0 1 1-2.2 2.2"/>',
+    down: '<path d="m6 9 6 6 6-6"/>',
+    up: '<path d="m6 15 6-6 6 6"/>',
+    collapse: '<path d="M3 9h6V3m12 6h-6V3M3 15h6v6m12-6h-6v6"/>',
+    read: '<path d="M3 5.5q4-2.25 9 .5 5-2.75 9-.5V19c-3-1.5-6-1-9 .7-3-1.7-6-2.2-9-.7V5.5ZM12 6v13.5"/>',
+    copy: '<rect x="8" y="8" width="12" height="13" rx="3"/><path d="M4.5 16a3 3 0 0 1-1-2.3V6a3 3 0 0 1 3-3H14c.9 0 1.6.4 2.2 1"/>',
+    reply: '<path d="m10 5-7 6 7 6v-4c5-.5 8.5 1 11 6 0-8-4.5-10.5-11-10.5Z"/>',
+    share: '<circle cx="6" cy="12" r="2.8"/><circle cx="17.5" cy="5" r="2.8"/><circle cx="17.5" cy="19" r="2.8"/><path d="m8.6 10.5 6.4-4m-6.4 7 6.4 4"/>',
+    tile: '<rect x="3" y="3" width="18" height="8" rx="2"/><rect x="3" y="15" width="7" height="6" rx="2"/><rect x="14" y="15" width="7" height="6" rx="2"/>',
     menu: '<path d="M4 6.5h16M4 12h12.5M4 17.5h16"/>',
     close: '<path d="m6.5 6.5 11 11m0-11-11 11"/>',
     add: '<path d="M12 5v14M5 12h14"/>',

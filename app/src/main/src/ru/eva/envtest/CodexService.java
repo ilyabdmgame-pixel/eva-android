@@ -158,18 +158,35 @@ public final class CodexService extends Service {
   try(Writer output=new FileWriter(staged)){output.write(version+"\n");}
   android.system.Os.rename(staged.getAbsolutePath(),marker.getAbsolutePath());
  }
+ public static synchronized ProcessBuilder linuxCommand(android.content.Context context,String... command) throws IOException {
+  File dir=context.getFilesDir(),root=new File(dir,"rootfs"),lib=new File(context.getApplicationInfo().nativeLibraryDir);
+  for(String name:new String[]{"dev","proc","sys","sdcard","tmp"})new File(root,name).mkdirs();
+  for(String[] pair:new String[][]{{"libtalloc.so.2","libtalloc.so"},{"p","libproot-loader.so"}}){
+   File alias=new File(dir,pair[0]),target=new File(lib,pair[1]);
+   if(alias.getCanonicalFile().equals(target.getCanonicalFile()))continue;
+   File temp=new File(dir,pair[0]+".new."+android.os.Process.myPid());
+   try{
+    temp.delete();
+    android.system.Os.symlink(target.getAbsolutePath(),temp.getAbsolutePath());
+    android.system.Os.rename(temp.getAbsolutePath(),alias.getAbsolutePath());
+   }catch(android.system.ErrnoException e){throw new IOException("Не удалось подготовить загрузчик Linux",e);}
+  }
+  java.util.List<String> args=new java.util.ArrayList<>(java.util.Arrays.asList(new File(lib,"libproot.so").getAbsolutePath(),"-0","-r",root.getAbsolutePath(),"-b","/dev:/dev","-b","/proc:/proc","-b","/sys:/sys","-b","/sdcard:/sdcard","-w","/root","/usr/bin/env","-i","HOME=/root","PATH=/usr/local/bin:/usr/bin:/bin","LANG=C.UTF-8","SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt","NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt","GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt","ADB_SERVER_SOCKET=tcp:localhost:5038"));
+  java.util.Collections.addAll(args,command);
+  ProcessBuilder b=new ProcessBuilder(args);
+  b.environment().put("LD_LIBRARY_PATH",dir.getAbsolutePath()+":"+lib.getAbsolutePath());
+  b.environment().put("PROOT_TMP_DIR",context.getCacheDir().getAbsolutePath());
+  return b;
+ }
  private void startProcess(){try{
   File dir=getFilesDir(),root=new File(dir,"rootfs"),lib=new File(getApplicationInfo().nativeLibraryDir);
   String[] versions=runtimeVersions();
   installPack(root,"rootfs.pack",".eva-base-version",versions[0],"Подготавливаю среду…");
   installPack(root,"eva-runtime.pack",".eva-runtime-version",versions[1],"Подготавливаю Еву…");
   if(networkManager!=null){Network current=networkManager.getActiveNetwork();if(current!=null)syncDns(networkManager.getLinkProperties(current));}
-  for(String directory:new String[]{"dev","proc","sys","sdcard","tmp"})new File(root,directory).mkdirs();
   new File(root,"root/.codex/generated_images").mkdirs();
-  String loaderAlias="p";
-  for(String[] item:new String[][]{{"libtalloc.so.2","libtalloc.so"},{loaderAlias,"libproot-loader.so"}}){File alias=new File(dir,item[0]);try{android.system.Os.remove(alias.getAbsolutePath());}catch(Exception ignored){}android.system.Os.symlink(new File(lib,item[1]).getAbsolutePath(),alias.getAbsolutePath());}
-  ProcessBuilder b=new ProcessBuilder(new File(lib,"libproot.so").getAbsolutePath(),"-0","-r",root.getAbsolutePath(),"-b","/dev:/dev","-b","/proc:/proc","-b","/sys:/sys","-b","/sdcard:/sdcard","-w","/root","/usr/bin/env","-i","HOME=/root","PATH=/usr/local/bin:/usr/bin:/bin","LANG=C.UTF-8","SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt","NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt","GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt","ADB_SERVER_SOCKET=tcp:localhost:5038","/usr/bin/node","/root/codex-mobile/server.js");
-  b.environment().put("LD_LIBRARY_PATH",dir.getAbsolutePath()+":"+lib.getAbsolutePath());b.environment().put("PROOT_TMP_DIR",getCacheDir().getAbsolutePath());b.redirectError(new File(dir,"runtime-error.log"));process=b.start();
+  ProcessBuilder b=linuxCommand(this,"/usr/bin/node","/root/codex-mobile/server.js");
+  b.redirectError(new File(dir,"runtime-error.log"));process=b.start();
   try(BufferedReader in=new BufferedReader(new InputStreamReader(process.getInputStream(),"UTF-8"))){String line;while((line=in.readLine())!=null){if(line.equals("EVA_PET_WORK done")||line.equals("EVA_PET_WORK waiting")){boolean waiting=line.endsWith("waiting");handler.post(()->{if(pet!=null)pet.workNotice(waiting);});}else if(line.startsWith("EVA_READY ")){String ready=line.substring(10);if(ready.matches("^http://127\\.0\\.0\\.1:[0-9]{1,5}/#[0-9a-f]{48}$")){url=ready;report("Ева готова");}}}}
   url="";report("Среда остановлена. Откройте приложение заново.");
   }catch(Exception e){url="";if(process!=null)process.destroy();report("Ошибка запуска: "+e.getMessage());}}

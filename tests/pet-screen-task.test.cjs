@@ -16,7 +16,7 @@ function overlay(){
  const byId=id=>nodes.find(n=>n.id===id);
  for(const id of ['form','input','mic','send','status','messages'])new Element().id=id;
  const environment={window:{},document:{head:new Element(),body:new Element(),getElementById:byId,
-  createElement:()=>new Element(),querySelectorAll:()=>[]},Event,uiIcon:()=>'',matchMedia:()=>({matches:true}),
+  createElement:()=>new Element(),createComment:()=>new Element(),querySelectorAll:()=>[]},Event,uiIcon:()=>'',matchMedia:()=>({matches:true}),
   threadSwitching:false,savingDraft:false,pendingUploads:new Set(),attachments:[],busy:false,modelProvider:'codex',
   renderAttachmentChips(){},errors:[],localStorage:{getItem(){},setItem(){},removeItem(){}},
   MutationObserver:class{observe(){}},queueMicrotask,

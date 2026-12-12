@@ -15,6 +15,7 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const mime={'.html':'text/html','.mjs':'text/javascript','.js':'text/javascript','.css':'text/css',
   '.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.svg':'image/svg+xml','.json':'application/json'};
 const data={
+ '/tasks':{tasks:[]},'/notes':{notes:[]},'/appearance':{style:'',portrait:false},
  '/status':{ready:true,codexReady:true},'/limits':{fiveHour:null,week:null},'/models':{models:[],providers:[]},
  '/backup/status':{},'/rpc':{result:{data:[]}},'/drafts':{drafts:[]},'/voice-settings':{settings:{},sileroAvailable:false}
 };
@@ -128,11 +129,26 @@ async function page(devtools,source){
   return {rpc,evaluate,until,press,shot,errors,close:async()=>{ws.close();await fetch(devtools+'/json/close/'+tab.id,{signal:AbortSignal.timeout(3000)}).catch(()=>{});}};
 }
 
+async function openDetailedRoom(page){
+  const before=await page.evaluate('worldCheck().paintCount');
+  await page.press("document.querySelector('#home-menu')",'Room menu');
+  for(const name of ['Комната','Открыть комнату в 3D']){
+    await page.press(`[...document.querySelectorAll('#content button')].find(e=>e.querySelector('strong')?.textContent===${JSON.stringify(name)})`,name);
+  }
+  await page.until(`document.querySelector('#screen').classList.contains('room-3d') &&
+    worldCheck().paintCount>${before} && worldCheck().sizeConstant &&
+    document.querySelector('#scene').width===innerWidth && document.querySelector('#scene').height===innerHeight`,'Detailed camera did not finish drawing');
+}
+
 async function verifyRoomTouches(page){
+  await openDetailedRoom(page);
   await page.rpc('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
   const dispatch=(type,touchPoints)=>page.rpc('Input.dispatchTouchEvent',{type,touchPoints});
   const tap=async point=>{await dispatch('touchStart',[{...point,id:1}]);await dispatch('touchEnd',[]);};
-  const center={x:173,y:519};
+  const center=await page.evaluate(`(()=>{
+    const r=document.querySelector('#scene').getBoundingClientRect();
+    return {x:r.x+r.width*.45,y:r.y+r.height*.54};
+  })()`);
   const fingers=(deg,radius)=>{
     const angle=deg*Math.PI/180,x=Math.cos(angle)*radius,y=Math.sin(angle)*radius;
     return [{id:1,x:center.x-x,y:center.y-y},{id:2,x:center.x+x,y:center.y+y}];
@@ -161,30 +177,70 @@ async function verifyRoomTouches(page){
   assert(Math.abs(delta(saved.yaw,initial.yaw)-38*Math.PI/180)<.045,'Two fingers did not rotate the room');
   assert(Math.abs(saved.zoom-57/44)<.04,'The same gesture did not zoom the room');
   assert(await page.evaluate('document.querySelector("#sheet").hidden'),'Lifting the pinch activated furniture');
+  const previousLoad=await page.evaluate('performance.timeOrigin');
   await page.rpc('Page.reload',{ignoreCache:true});
-  await page.until('window.worldCheck && worldCheck().paintCount>0','Room did not reload after the gesture');
+  await page.until(`performance.timeOrigin!==${previousLoad} && document.readyState==='complete' &&
+    window.worldCheck && worldCheck().paintCount>0`,'Room did not reload after the gesture');
+  await openDetailedRoom(page);
   const restored=await current();
-  assert(Math.abs(delta(restored.yaw,saved.yaw))<.001 && Math.abs(restored.scale/initial.scale-saved.zoom)<.001);
+  assert(Math.abs(delta(restored.yaw,saved.yaw))<.001 && Math.abs(restored.scale/initial.scale-saved.zoom)<.001, JSON.stringify({initial,saved,restored}));
+  await page.press("document.querySelector('#leave-3d')",'Return to the desktop');
   const drawer=await page.evaluate('(()=>{const r=document.querySelector("#all").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()');
   await tap(drawer);
   await page.until('!document.querySelector("#sheet").hidden && !!document.querySelector("#app-search")','Dock failed to open on a single touch after rotating');
   await page.press("document.querySelector('#close')",'Close app drawer');
+  await openDetailedRoom(page);
   const floor=await page.evaluate(`(async()=>{
     const {camera,project}=await import('./camera.mjs'),{room}=await import('./room.mjs');
-    const state=worldCheck(),bounds=document.querySelector('#scene').getBoundingClientRect();
-    const view=camera({width:bounds.width,height:bounds.height,pixelsPerMeter:bounds.width*state.cameraScale,u:state.center.u,v:state.center.v,yaw:state.cameraYaw});
-    view.y+=bounds.height*state.cameraOffset;
+    const state=worldCheck(),canvas=document.querySelector('#scene'),bounds=canvas.getBoundingClientRect();
+    const {zoom}=JSON.parse(localStorage.getItem('room')).camera;
+    // The renderer reports physical pixels per metre. Touch events use CSS pixels.
+    const view=camera({width:bounds.width,height:bounds.height,pixelsPerMeter:state.cameraScale*bounds.width/canvas.width,u:state.center.u,v:state.center.v,yaw:state.cameraYaw});
+    view.y+=bounds.height*state.cameraOffset*zoom;
     const {x,y}=project(view,{u:room.u+1.05,v:room.v+1.42,z:0});
     return {x:x+bounds.x,y:y+bounds.y,start:state.eva};
   })()`);
+  assert(await page.evaluate(`document.elementFromPoint(${floor.x},${floor.y})?.id==='scene'`),'Free floor missed the actual canvas');
   await tap({x:floor.x,y:floor.y});
   await page.until(`worldCheck().move>0 || Math.hypot(worldCheck().eva.u-(${floor.start.u}),worldCheck().eva.v-(${floor.start.v}))>.08`,'A single touch on free floor stopped moving Eva');
+  await page.press("document.querySelector('#leave-3d')",'Leave the zoomed room');
   // Restore the initial framing for the rest of the interaction and image checks.
   const row=label=>page.press(`[...document.querySelectorAll('#content button')].find(e=>e.querySelector('strong')?.textContent===${JSON.stringify(label)})`,label);
   await page.press("document.querySelector('#home-menu')",'Home menu');
   for(const label of ['Комната','Обстановка','Ракурс и масштаб','Исходный вид'])await row(label);
   await page.rpc('Emulation.setTouchEmulationEnabled',{enabled:false});
+  await page.press("document.querySelector('#leave-3d')",'Leave the reset room');
   console.log('Physical two-finger orbit and zoom cross ±π, persist across reload; lift, dock and one-finger floor routing passed.');
+}
+
+async function verifyChatActions(page){
+  const tap=selector=>page.press(`document.querySelector(${JSON.stringify(selector)})`,selector);
+  await page.evaluate(`clear();showAvatar(true);
+    message('Всё готово к выходным?','user');
+    message('Всё готово.','agent');
+    $('input').value='Мой черновик';$('input').dispatchEvent(new Event('input',{bubbles:true}));`);
+  assert.equal(await page.evaluate("window.evaOpenPanel('conversation')"),false);
+  await tap('#violet-actions');
+  await page.until("document.querySelector('#action-tray').open",'Quick actions did not open');
+  await page.shot('chat-actions');
+  await tap('#action-tray [data-panel=search]');
+  await page.until("document.activeElement.id==='find-text'",'Search field did not receive focus');
+  await page.rpc('Input.insertText',{text:'ВСЕ'});
+  await page.until("$('find-count').textContent==='2 / 2' && document.querySelector('.agent.found-message')!==null",'Search did not match ё');
+  await tap('#find-prev');
+  await page.until("$('find-count').textContent==='1 / 2' && document.querySelector('.user.found-message')!==null",'Previous match did not select the question');
+  assert(await page.evaluate('window.evaChatBack()'));
+  assert(await page.evaluate("$('find-conversation').hidden && !document.querySelector('.found-message')"));
+  await tap('#messages .agent');
+  await tap('#message-tools [aria-label=Цитировать]');
+  assert.equal(await page.evaluate("$('input').value"),'Мой черновик\n\n> Всё готово.\n\n');
+  assert.equal(await page.evaluate("document.querySelectorAll('#messages .message').length"),2);
+  await page.evaluate("$('input').value='';$('input').dispatchEvent(new Event('input',{bubbles:true}));$('input').blur()");
+  await tap('#reading-mode');
+  assert(await page.evaluate("avatarStage.hidden && $('reading-mode').getAttribute('aria-pressed')==='true'"));
+  await tap('#reading-mode');
+  assert(await page.evaluate("!avatarStage.hidden && $('reading-mode').getAttribute('aria-pressed')==='false'"));
+  console.log('Quick actions, Cyrillic search, quote without losing a draft, and reading mode passed.');
 }
 
 async function verifyChatPhotos(page) {
@@ -249,25 +305,48 @@ try{
   window.Desk={apps:()=>'[{"key":"example.reader/.Main","name":"Книги"}]',open:key=>window.testOpened=key,
   openRoomChat:()=>window.testOpened='chat',routines:()=>${JSON.stringify(routines)},roomActivities:()=>${JSON.stringify(activities)},
   presenceProfile:()=>'{}',weatherState:()=>'',weatherLabels:()=>'[]',cityWeather:()=>'{}',timeline:()=>'{}',
-  worldTake:()=>'{}',worldSnapshot:noop,note:noop,town:noop,finishedActivity:noop,bootEnabled:()=>false,isDefaultHome:()=>true,
+  terminalStart:noop,terminalResize:noop,terminalWrite:noop,terminalRead:()=>'',
+  openEvaPanel:key=>window.testPanel=key,openAlarms:()=>window.testOpened='alarms',
+  quickApp:key=>window.testOpened=key,
+  worldTake:()=>'',worldSnapshot:noop,note:noop,town:noop,finishedActivity:noop,bootEnabled:()=>false,isDefaultHome:()=>true,
   deviceSnapshot:(tab,id)=>setTimeout(()=>window.evaDeviceSnapshot(id,{tab,battery:78,batteryTemp:31,thermal:0,
-  memoryTotal:8e9,memoryFree:3e9,diskFree:80e9,diskTotal:256e9,cpuPercent:1.5,running:[{name:'example.reader',packages:['example.reader'],pid:124}],
+  memoryTotal:8e9,memoryFree:3e9,diskFree:80e9,diskTotal:256e9,uptime:42000,cpuPercent:1.5,running:[{name:'example.reader',packages:['example.reader'],pid:124}],
   services:[{name:'example.CodexService',foreground:true,pid:201}]}),15)};`;
   const replay=process.env.EVA_EGL_REPLAY==='1'?await (await import('./room_egl_capture.mjs')).roomEglReplay(output):null;
   const room=await page(devtools,(replay?.source||'')+'\n'+source);
   try{
     await room.rpc('Page.navigate',{url:homeSite.url});
     const readiness=await room.until('window.worldCheck && worldCheck().paintCount > 0 && worldCheck()', 'Home did not draw a WebGL frame');
-    assert(readiness.depth>=16&&readiness.sizeConstant);
-    await room.until("document.querySelector('#battery').getClientRects().length && document.querySelector('#battery-level').textContent==='78%'",'Home did not show the Android battery callback');
+    assert(readiness.depth>=16 && readiness.graphics==='ready');
+    await room.until(`document.querySelector('#battery-level').textContent==='78%' &&
+      document.querySelector('#inline-monitor [data-metric=battery] strong')?.textContent==='78%' &&
+      document.querySelectorAll('#inline-monitor .monitor-stat').length===7`,'Missing Android battery or dispatcher data');
+    assert(await room.evaluate("document.querySelectorAll('#folders .folder').length===6"));
+    await room.press("document.querySelector('#alarms')",'Open alarms');
+    assert.equal(await room.evaluate('window.testOpened'),'alarms');
+    for(const slot of ['phone','sms','camera']){
+      await room.press(`document.querySelector('#dock [data-slot="${slot}"]')`,slot);
+      assert.equal(await room.evaluate('window.testOpened'),slot);
+    }
+    await room.press("document.querySelector('#linux-fold')",'Fold terminal');
+    assert(await room.evaluate("document.querySelector('#linux-display').hidden"));
+    await room.press("document.querySelector('#linux-expand')",'Expand terminal');
+    assert(await room.evaluate("!document.querySelector('#linux-keys').hidden && window.closeDesktopTerminal()"));
+    await room.press("document.querySelector('#eva-actions')",'Eva menu');
+    await room.press("document.querySelector('#launch-notes')",'Notes');
+    assert.equal(await room.evaluate('window.testPanel'),'notes');
     await wait(450);await replay?.frame(room,'room');await room.shot('room');
     await verifyRoomTouches(room);
     const row=title=>room.press(`[...document.querySelectorAll('#content button')].find(b=>b.querySelector('strong')?.textContent===${JSON.stringify(title)})`,title);
-    await room.press("document.querySelector('#device-monitor')",'Device monitor');
+    await room.press("document.querySelector('#home-menu')",'Open room settings');
+    await row('Комната на весь экран');
+    await room.until("document.querySelector('#focus-actions').getClientRects().length && document.querySelector('#screen').classList.contains('room-focus')",'Fullscreen controls did not appear');
+    await room.press("document.querySelector('#leave-3d')",'Return from the fullscreen pixel room');
+    await room.press("document.querySelector('#inline-monitor [aria-label=\"Развернуть диспетчер\"]')",'Device monitor');
     await room.until("!document.querySelector('#sheet').hidden && document.querySelector('#title').textContent==='Диспетчер' && document.querySelector('#content').textContent.includes('78%')",'Device monitor did not display a reading');
     await room.shot('monitor');
     for(const [tab,value] of [['apps','PID 124'],['services','PID 201']]){
-      await room.press(`document.querySelector('[data-tab="${tab}"]')`,tab);
+      await room.press(`document.querySelector('#content [data-tab="${tab}"]')`,tab);
       await room.until(`document.querySelector('#content').textContent.includes(${JSON.stringify(value)})`,'Missing '+tab+' data');
     }
     await room.press("document.querySelector('#close')",'Close sheet');
@@ -291,9 +370,9 @@ try{
   try{
     await fallback.rpc('Page.navigate',{url:homeSite.url});
     await fallback.until("document.querySelector('#screen')?.dataset.graphics==='fallback'",'Fallback desktop did not initialise');
-    await fallback.evaluate("document.querySelector('#fallback-chat').click()");
+    await fallback.press("document.querySelector('#town-compose [data-expand]')",'Open chat in fallback mode');
     assert.equal(await fallback.evaluate('window.testOpened'),'chat');
-    await fallback.evaluate("document.querySelector('#all').click()");
+    await fallback.press("document.querySelector('#all')",'Fallback launcher apps');
     await fallback.until("document.querySelector('.app[aria-label=\"Книги\"]')",'Fallback app drawer failed');
     await fallback.evaluate("document.querySelector('.app[aria-label=\"Книги\"]').click()");
     assert.equal(await fallback.evaluate('window.testOpened'),'example.reader/.Main');
@@ -345,6 +424,7 @@ try{
     await portrait.until("!document.querySelector('.avatar-idle-body,.avatar-full-gesture') && !document.querySelector('#avatar-stage').dataset.idleBeat",'Reduced motion did not release the automatic animations');
     await portrait.rpc('Emulation.setEmulatedMedia',{features:[]});
     await portrait.until("!!document.querySelector('.avatar-body-live .avatar-idle-body')?.naturalWidth",'Restoring motion did not restart the portrait');
+    await verifyChatActions(portrait);
     await verifyChatPhotos(portrait);
     assert.deepEqual(portrait.errors,[]);
     console.log('Chat rendering, layout and portrait fade passed.');

@@ -46,6 +46,8 @@ export function createScene(canvas) {
     layout(location=6) in vec3 secondPoint;
     layout(location=7) in vec2 skinWeights;
     uniform bool rigged;
+    uniform bool pixelFinish;
+    uniform float headVolume;
     uniform mat4 rigMatrix[${bones.length}];
     uniform vec2 rigInfo;
     uniform mat4 partMatrix;
@@ -71,12 +73,22 @@ export function createScene(canvas) {
       if(rigged){
         mat4 primary=rigMatrix[int(key)],secondary=rigMatrix[int(cell)];
         at=mix((primary*vec4(point,1.)).xyz,(secondary*vec4(secondPoint,1.)).xyz,skinWeights.x);
+        if(pixelFinish && int(key)==${bones.indexOf('head')}){
+          mat4 head=rigMatrix[${bones.indexOf('head')}];
+          vec3 local=transpose(mat3(head))*(at-head[3].xyz);
+          vec3 shape=mix(vec3(1.),vec3(1.48,1.42,1.22),headVolume);
+          at=head[3].xyz+mat3(head)*(local*shape);
+        }
         if(skinWeights.y>1.5)at.z=max(rigInfo.y,at.z);
         vec3 normal=normalize(mix(mat3(primary)*skinNormal,mat3(secondary)*skinNormal,skinWeights.x));
         float diffuse=smoothstep(-.55,.80,dot(normal,vec3(-.32,.48,.816)));
         skinLight=mix(.75,1.07,diffuse);
         if(skinWeights.y==1.)skinLight=mix(.91,1.03,diffuse);
         if(skinWeights.y>2.)skinLight=mix(skinLight,mix(.91,1.03,diffuse),skinWeights.y-2.);
+        if(pixelFinish){
+          skinLight=mix(.76,1.20,smoothstep(.15,.80,diffuse));
+          if(skinWeights.y==1.)skinLight=mix(.91,1.17,diffuse);
+        }
       }
       if(placingPart){
         if(partMotion.x==1.){
@@ -112,8 +124,12 @@ export function createScene(canvas) {
     const int roomPaint = 1, roomGlass = 2;
     uniform bool pick;
     uniform bool backdrop;
+    uniform vec2 size;
+    uniform bool pixelFinish;
     uniform float daylight;
     uniform vec3 windowBounds;
+    uniform vec2 paneHeight;
+    uniform vec3 sunlight; // lateral slope, downward slope, direct intensity
     uniform vec2 orbit;
     uniform int shadow;
     uniform vec3 revealCenter;
@@ -133,10 +149,67 @@ export function createScene(canvas) {
     uniform vec4 lamps[4];
     out vec4 outColor;
 
+    float throughPane(vec3 p){
+      float depth=p.y-windowBounds.z;
+      float pane=(p.x-depth*sunlight.x-windowBounds.x)/(windowBounds.y-windowBounds.x);
+      float sourceZ=p.z+depth*sunlight.y;
+      float aperture=smoothstep(.0,.034,pane)*(1.-smoothstep(.966,1.,pane));
+      aperture*=smoothstep(paneHeight.x,paneHeight.x+.065,sourceZ)*(1.-smoothstep(paneHeight.y-.065,paneHeight.y,sourceZ));
+      float mullion=abs(fract(pane*3.+.5)-.5);
+      return aperture*smoothstep(.013,.052,mullion)*smoothstep(.0,.08,depth);
+    }
     float shoeWeight(vec2 delta){
       float radius=length(delta*vec2(4.5,3.6));
       float w=max(0.,1.-radius);
       return w*w/(.004+radius*radius);
+    }
+
+    // Keep the landscape in screen space while the furniture and camera move.
+    float valleyNoise(vec2 p){
+      vec3 a=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));
+      a+=dot(a,a.yzx+33.33);
+      return fract((a.x+a.y)*a.z);
+    }
+    float mountain(float x,float grid,float seed){
+      float i=floor(x/grid);
+      return mix(valleyNoise(vec2(i,seed)),valleyNoise(vec2(i+1.,seed)),fract(x/grid));
+    }
+    vec3 eveningSky(){
+      vec2 p=floor(gl_FragCoord.xy*.5), extent=size*.5;
+      vec2 uv=p/extent;
+      float dawn=daylight;
+      vec3 night=mix(vec3(.084,.071,.18),vec3(.19,.166,.34),dawn);
+      vec3 horizon=mix(vec3(.35,.25,.58),vec3(.58,.42,.73),dawn);
+      vec3 sky=mix(horizon,night,smoothstep(.22,1.,uv.y));
+      // A low band of warm light at the ridge, then layered cut-paper silhouettes.
+      sky+=vec3(.20,.096,.056)*exp(-abs(uv.y-.30)*7.0);
+      vec2 offset=vec2(uv.x-.794,(uv.y-.827)*size.y/size.x);
+      float radius=length(offset);
+      sky+=vec3(.31,.18,.13)*exp(-radius*9.);
+      vec2 block=floor(p/12.);
+      float seed=valleyNoise(block);
+      vec2 delta=abs(mod(p,12.)-floor(vec2(9.*valleyNoise(block+1.9),9.*valleyNoise(block+3.1)))-vec2(1.));
+      if(seed>.68 && delta.x+delta.y<=(seed>.974?1.:0.))
+        sky+=mix(vec3(.18,.16,.28),vec3(.65,.56,.47),seed)*(.88-.45*dawn);
+      if(radius<.057){
+        bool crescent=dawn<.36&&length(offset-vec2(.025,.018))<.052;
+        if(!crescent){
+          sky=mix(vec3(.91,.83,1.),vec3(1.,.839,.68),dawn);
+          if(radius>.047)sky-=vec3(.01,.025,.02);
+          if(dawn<.36&&(length(offset+vec2(.032,.015))<.009||length(offset+vec2(.023,.037))<.006))sky-=.075;
+        }
+      }
+      float ridge=.215+.094*mountain(p.x,22.,1.)+.034*mountain(p.x,5.,9.);
+      if(uv.y<ridge)sky=mix(vec3(.241,.183,.40),vec3(.388,.31,.565),dawn);
+      ridge=.14+.092*mountain(p.x,17.,7.)+.025*mountain(p.x,3.,5.);
+      if(uv.y<ridge)sky=vec3(.17,.145,.32)+dawn*.049;
+      float land=.053+.083*mountain(p.x,33.,16.);
+      float trees=valleyNoise(vec2(floor(p.x/6.),8.));
+      float taper=abs(mod(p.x,6.)-3.)/3.;
+      float fir=(.9+trees)*(.98-.8*taper)*min(.078,11./extent.y);
+      if(uv.y<land+fir)sky=vec3(.104,.086,.206)+dawn*.025;
+      if(uv.y<land*.62)sky=vec3(.074,.064,.148);
+      return floor(sky*64.+.5)/64.;
     }
 
     void main(){
@@ -148,6 +221,9 @@ export function createScene(canvas) {
         float bloom=exp(-dot(delta,delta)*6.);
         color+=vec3(.105,.075,.054)*bloom;
         float vignette=smoothstep(.40,.82,length((coord-.5)*vec2(.73,1.05)));
+        if(pixelFinish){
+          color=eveningSky();
+        }
         outColor=vec4(color*(1.-.21*vignette),1.);return;
       }
       // Gradients are evaluated before the cutaway discards any neighbouring fragment.
@@ -295,18 +371,29 @@ export function createScene(canvas) {
         local+=lamps[i].w*reach*reach*reach;
       }
       vec3 lit=mix(ambient,vec3(.99,.90,.80),min(.70,local*.59))+vec3(.18,.123,.069)*min(local,1.38);
-      // Window light is attached to the room, so the mullion shadows stay put during an orbit.
-      if(materialMeters>0.&&world.z<.12&&daylight>.05){
-        float run=world.y-windowBounds.z;
-        float across=world.x+.25*run;
-        float pane=(across-windowBounds.x)/(windowBounds.y-windowBounds.x);
-        float sun=smoothstep(.90,1.24,run)*(1.-smoothstep(3.09,3.61,run));
-        sun*=smoothstep(-.025,.045,pane)*(1.-smoothstep(.955,1.025,pane));
-        float bar=abs(fract(pane*3.+.5)-.5);
-        sun*=mix(.55,1.,smoothstep(.009,.041,bar));
-        lit+=vec3(.23,.15,.066)*sun*daylight;
+      vec3 rgb=px.rgb*tint*lit;
+      // Back-project real fragments through the three panes. Floors, furniture and the
+      // character receive the same moving pattern. Sample the air on the camera side only.
+      if(sunlight.z>.001 && world.y>windowBounds.z-.1 && world.y<windowBounds.z+7.5){
+        float direct=throughPane(world)*sunlight.z;
+        rgb+=direct*(vec3(.36,.23,.09)*px.rgb*tint+vec3(.17,.115,.045));
+        vec3 sight=vec3(orbit*.81649658,.57735027);
+        float haze=0.;
+        for(int i=1;i<=5;i++){
+          vec3 sampleAt=world+sight*(float(i)*.27);
+          haze+=throughPane(sampleAt)*(1.-smoothstep(paneHeight.y-.3,paneHeight.y,sampleAt.z));
+        }
+        rgb=mix(rgb,vec3(1.,.83,.52),haze*.034*sunlight.z);
       }
-      outColor=vec4(px.rgb*tint*lit,opacity);
+      if(pixelFinish){
+        // Keep the shadows plum and the window light warm, with a limited tone ramp.
+        if(rigged)rgb=rgb*vec3(1.12,1.055,1.02)+vec3(.028,.017,.021);
+        float value=dot(rgb,vec3(.27,.58,.15));
+        rgb=mix(vec3(value),rgb,1.055)*vec3(1.055,1.005,1.034);
+        rgb+=vec3(.039,.023,.079)*(1.-smoothstep(.12,.59,value));
+        rgb=floor(clamp(rgb,0.,1.)*25.+.5)/25.;
+      }
+      outColor=vec4(rgb,opacity);
     }`));
   gl.linkProgram(program);
   for(const compiled of shaders)gl.deleteShader(compiled);
@@ -318,7 +405,7 @@ export function createScene(canvas) {
   gl.disable(gl.DITHER);
   const hasCoverage=gl.getParameter(gl.SAMPLES)>1;
   const shadowStencil=gl.getParameter(gl.STENCIL_BITS)>0;
-  const uniforms=Object.fromEntries(['rigged','rigMatrix[0]','rigInfo','portrait','backdrop','daylight','windowBounds','homeFinish','orbit','placingPart','partMatrix','partInfo','partMotion','view','size','pick','ambient','lamps[0]','shadow','glow','cutout','structure','coverage','revealCenter','castStrength','materialMeters','wave','wavePhase','evaStep','evaStepRow','evaFeet','evaShoeTravel','deskHands'].map(name=>[name,gl.getUniformLocation(program,name)]));
+  const uniforms=Object.fromEntries(['headVolume','pixelFinish','rigged','rigMatrix[0]','rigInfo','portrait','backdrop','daylight','windowBounds','paneHeight','sunlight','homeFinish','orbit','placingPart','partMatrix','partInfo','partMotion','view','size','pick','ambient','lamps[0]','shadow','glow','cutout','structure','coverage','revealCenter','castStrength','materialMeters','wave','wavePhase','evaStep','evaStepRow','evaFeet','evaShoeTravel','deskHands'].map(name=>[name,gl.getUniformLocation(program,name)]));
   const buf=gl.createBuffer();
   function vertexArray(buffer){
     const vao=gl.createVertexArray();
@@ -674,13 +761,13 @@ export function createScene(canvas) {
     quad(corners,id,[1,1,1],key);
     return {u,v,z:z+.15};
   }
-  function prepare(center,scale=cameraScale,offset=cameraOffset,yaw){
+  function prepare(center,scale=cameraScale,offset=cameraOffset,yaw,pixelWidth=0){
     const cw=Math.max(1,canvas.clientWidth),ch=Math.max(1,canvas.clientHeight);
-    const d=Math.min(devicePixelRatio,Math.sqrt(3200000/Math.max(1,cw*ch)));
+    const d=pixelWidth?Math.min(devicePixelRatio,pixelWidth/cw):Math.min(devicePixelRatio,Math.sqrt(3200000/Math.max(1,cw*ch)));
     const w=Math.round(cw*d),h=Math.round(ch*d);
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
     view=camera({width:w,height:h,pixelsPerMeter:w*scale,u:center.u,v:center.v,yaw});
-    view.cssWidth=cw;view.cssHeight=ch;
+    view.cssWidth=cw;view.cssHeight=ch;view.pixelFinish=!!pixelWidth;
     view.y+=h*offset;
     return view;
   }
@@ -699,12 +786,16 @@ export function createScene(canvas) {
   function flush(pick,night,lamp,climate=[1,1,1],x=0,y=0){
     const width=pick?1:canvas.width,height=pick?1:canvas.height;
     gl.viewport(0,0,width,height);
+    gl.uniform1i(uniforms.pixelFinish,view.pixelFinish?1:0);
+    gl.uniform1f(uniforms.headVolume,1-.94*(lastActor?.pose?.recline??0));
     gl.clearColor(pick?0:.145,pick?0:.128,pick?0:.15,1);
     gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT|(pick?0:gl.STENCIL_BUFFER_BIT));
     gl.uniform3f(uniforms.view,view.x-x,view.y-y,view.scale);
     gl.uniform2f(uniforms.size,width,height);
     gl.uniform2f(uniforms.orbit,view.cosYaw,view.sinYaw);
     gl.uniform3fv(uniforms.windowBounds,windowBounds);
+    gl.uniform2fv(uniforms.paneHeight,paneHeight);
+    gl.uniform3fv(uniforms.sunlight,sunlight);
     if(!pick){
       gl.uniform1i(uniforms.backdrop,1);
       gl.uniform1f(uniforms.daylight,lightDay);
@@ -846,7 +937,7 @@ export function createScene(canvas) {
     }
     quad(points,id,[1,1,1],key);
   }
-  let windowBounds=[0,1,0];
+  let windowBounds=[0,1,0],paneHeight=[0,1],sunlight=[0,1,0];
   let streamCanvas,streamCtx,streamGame,streamFrame=-1,streamTextureFrame=-1,streamSeconds=-1;
   function advanceStreamScreen(elapsed=0){
     if(!streamCanvas){
@@ -877,7 +968,8 @@ export function createScene(canvas) {
     endStream(){streamFrame=streamTextureFrame=-1;streamSeconds=-1;},
     windowPanel(points,id,image,visible=true){
       windowBounds=[Math.min(points[0][0],points[1][0]),Math.max(points[0][0],points[1][0]),points[0][1]];
-      if(visible)imagePanel('room-window',points,id,image);
+      paneHeight=[points[2][2],points[0][2]];
+      if(visible)imagePanel('room-window',points,id,image,true);
     },
     retire(){
       retired=true;character.retire();lastActor=null;
@@ -895,7 +987,9 @@ export function createScene(canvas) {
       gl.deleteProgram(program);
     },
     shadeBand(points,contact){quad(points,0,[1,1,1],contact?'cornerShade':'groundShade');},box,panel,artPanel,sprite,triangle,illustratedPart,ball,shadow,castFloor,foam,flush,
-    setLightingFocus(at,day){reveal=[at.u,at.v,at.z];lightDay=day;},
+    setLightingFocus(at,day,sun){
+      reveal=[at.u,at.v,at.z];lightDay=day;sunlight=sun?[sun.across,sun.drop,sun.strength]:[0,1,0];
+    },
     setWavePhase(value){wavePhase=value;},
     reset(){batches=new Map();partInstances.length=0;lastActor=null;evaSkin.reset();deskHands=null;},
     pick(x,y,night,lamp,climate){

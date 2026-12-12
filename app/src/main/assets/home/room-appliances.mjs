@@ -36,7 +36,7 @@ export function fridgeVisit(o,visitor,stage,clear){
   const ratio=Math.sin(stage*Math.PI*.43)/Math.sin(Math.PI*.43);
   const vector=[to.u-visitor.u,to.v-visitor.v,0];
   return {at:{u:visitor.u+vector[0]*ratio,v:visitor.v+vector[1]*ratio,z:visitor.z??0},
-    stepAside:{ratio,vector,lead:o.turned?'right':'left'}};
+    stepAside:{ratio,vector,lead:'left'}};
 }
 
 function feet(m) {

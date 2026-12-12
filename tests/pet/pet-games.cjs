@@ -27,6 +27,7 @@ const document = new Node('document');
 document.head = new Node('head');
 document.body = new Node('body');
 document.createElement = tag=>new Node(tag);
+document.createComment = ()=>new Node('#comment');
 const nodes = (root=document.body)=>[root, ...root.children.flatMap(nodes)];
 document.getElementById = id => nodes().find(n=>n.id===id);
 const form = new Node('form'); form.id='form'; document.body.append(form);

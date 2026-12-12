@@ -15,3 +15,7 @@ Gradle подключает Vosk Android через Maven Central вместе �
 ## Загрузка моделей glTF
 
 Для пользовательских моделей приложение поставляет Three.js 0.160.1, GLTFLoader и BufferGeometryUtils под лицензией MIT. Три модуля взяты из одного npm-архива. Два импорта в загрузчике и импорт в утилите указывают на соседние файлы, чтобы модели открывались офлайн. [Лицензия](runtime/codex-mobile/model-vendor/LICENSE) · [Исходный выпуск Three.js](https://github.com/mrdoob/three.js/tree/r160) · [Архив 0.160.1](https://registry.npmjs.org/three/-/three-0.160.1.tgz)
+
+## Терминал рабочего стола
+
+Локальный терминал использует xterm.js 5.5.0 под лицензией MIT. Код и стили поставляются в APK и работают без сети. [Лицензия](app/src/main/assets/home/xterm/LICENSE) · [Исходный выпуск](https://github.com/xtermjs/xterm.js/tree/5.5.0).

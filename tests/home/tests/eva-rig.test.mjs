@@ -183,7 +183,7 @@ test('Eva steps clear of the swinging fridge door and keeps her grip in all four
  let fridge=defaults.get(302);
  for(let turn=0;turn<4;turn++,fridge=nextTurn(fridge)){
    const f=fixtureFrame(fridge),[u,v]=f.point(f.width/2,f.depth+.28,0);
-   const origin={u,v,z:0},side=fridge.turned?'left':'right';
+   const origin={u,v,z:0},side='right';
    const facing=fridge.turned?(fridge.back?'down-right':'up-left'):(fridge.back?'down-left':'up-right');
    const clear=turn===0?roomWalk([...defaults.values()]).clear:()=>true;
    for(let n=0;n<=60;n++){

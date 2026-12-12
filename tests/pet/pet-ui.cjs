@@ -14,7 +14,16 @@ class Element {
     const classes = new Set();
     this.classList = { toggle: (name, on) => on ? classes.add(name) : classes.delete(name), contains: name => classes.has(name) };
   }
-  append(...children) { this.children.push(...children); for(const child of children)child.parent=this; }
+  get parentNode() { return this.parent; }
+  insertBefore(child, reference) {
+    if (child.parent) child.parent.children.splice(child.parent.children.indexOf(child), 1);
+    const index = reference ? this.children.indexOf(reference) : this.children.length;
+    assert.notEqual(index, -1);
+    this.children.splice(index, 0, child);
+    child.parent = this;
+  }
+  before(child) { this.parent.insertBefore(child, this); }
+  append(...children) { for (const child of children) this.insertBefore(child, null); }
   prepend(child) { this.children.unshift(child); child.parent=this; }
   after(child) { this.parent.children.splice(this.parent.children.indexOf(this)+1,0,child); child.parent=this.parent; }
   insertAdjacentElement(position, child) {
@@ -33,13 +42,16 @@ const settings = new Element('button');
 const input = new Element('textarea');
 const mic = new Element('button');
 const form = new Element('form');
-const ids = new Map([['voice-settings-open', settings], ['form', form], ['mic', mic], ['input', input]]);
+const toolbar = new Element('header'), narration = new Element('button'), neighbor = new Element('button');
+toolbar.append(narration, neighbor);
+const ids = new Map([['voice-output', narration], ['voice-settings-open', settings], ['form', form], ['mic', mic], ['input', input]]);
 const saved = new Map([['eva-current-thread', 'test-thread']]);
 const localStorage = { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value), removeItem: key => saved.delete(key) };
 const calls = [];
 const document = {
   body, head,
   getElementById: id => ids.get(id) || body.children.find(child => child.id === id),
+  createComment: () => new Element('#comment'),
   createElement: name => new Element(name)
 };
 const EvaApp = Object.fromEntries(
@@ -77,7 +89,17 @@ assert.equal(expand.attributes['aria-label'], 'Развернуть чат');
 assert.equal(close.attributes['aria-label'], 'Закрыть мини-чат');
 expand.click();
 close.click();
+const miniHeader = document.getElementById('eva-pet-header');
+for (let i = 0; i < 2; i++) {
+  window.evaPetComposer(false, true);
+  assert.equal(narration.parentNode, miniHeader);
+  assert.equal(miniHeader.children.indexOf(narration), miniHeader.children.indexOf(close) - 1);
+  window.evaPetComposer(false, false);
+  assert.equal(narration.parentNode, toolbar);
+  assert.deepEqual(toolbar.children.filter(n => n.tagName === 'button'), [narration, neighbor]);
+}
 window.evaPetComposer(true, true);
+assert.equal(narration.parentNode, toolbar);
 assert(form.classList.contains('eva-composer') && !expand.hidden);
 input.value = 'Черновик';
 input.dispatchEvent(new Event('input'));

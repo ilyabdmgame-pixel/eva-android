@@ -1,3 +1,4 @@
+import {camera,project} from './camera.mjs';
 import {district,worldPoint} from './district.mjs';
 import {buildingEdge} from './buildings.mjs';
 import {roomSurface,drawRoomModel} from './room-models.mjs';
@@ -25,13 +26,14 @@ export const furnitureOwners=new Map([...attachedFurniture].flatMap(([parent,chi
 
 export function roomApproach(item,fixtures,actor,blocked){
  const owner=fixtures.find(fixture=>fixture.id===furnitureOwners.get(item.id));
- return approach(item.kind==='streamChair'?item:owner||item,actor,blocked);
+ return approach(item.kind==='streamChair'?item:owner||item,actor,blocked,.36);
 }
 
 export function quiltApproach(bed,actor,walk){
  const {point,width,depth}=fixtureFrame(bed);
- const candidates=[[width+.25,.60*depth],[-.25,.60*depth],[width+.25,.75*depth],
-   [-.25,.75*depth],[width*.5,depth+.25]].map(([x,y])=>point(x,y,0))
+ const gap=Math.max(.25,(walk.clearance??0)+.055);
+ const candidates=[[width+gap,.60*depth],[-gap,.60*depth],[width+gap,.75*depth],
+   [-gap,.75*depth],[width*.5,depth+gap]].map(([x,y])=>point(x,y,0))
    .filter(([u,v])=>!walk.blocked({u,v}));
  candidates.sort((a,b)=>Math.hypot(a[0]-actor.u,a[1]-actor.v)-Math.hypot(b[0]-actor.u,b[1]-actor.v));
  const reachable=candidates.find(([u,v])=>Math.hypot(u-actor.u,v-actor.v)<.02||walk.path(actor,{u,v},true).length);
@@ -47,7 +49,7 @@ export function roomFurniture(models){
                                [25,-1.65,-2.93],[81,-.56,.04],[300,-.97,2.59],[301,-2.02,2.59],
                                [302,.18,2.59],[303,-3.30,-2.20],[304,-3.35,-3.25],[305,-3.43,-1.26]]){
    const before=layout.get(id);
-   const after={...(turned?turnFixture(before):before),...worldPoint(room.key,u,v),sector:room.key,approach:null};
+   const after={...(turned?turnFixture(before,true):before),...worldPoint(room.key,u,v),sector:room.key,approach:null};
    layout.set(id,after);
    for(const child of attachedFurniture.get(id)||[]){
      layout.set(child,attachedPosition(layout.get(child),before,after));
@@ -89,21 +91,10 @@ export function drawWindowSash(renderer,open){
 }
 
 export function attachedPosition(fixture,before,parent){
- const offsetU=fixture.u-before.u,offsetV=fixture.v-before.v;
- let u=parent.turned?offsetV:offsetU,v=parent.turned?offsetU:offsetV;
- if(parent.back){
-   u=parent.w-u-(parent.turned?fixture.d:fixture.w);
-   v=parent.d-v-(parent.turned?fixture.w:fixture.d);
- }
- const approach=fixture.approach&&[
-   parent.u+(parent.turned?fixture.approach[1]-before.v:fixture.approach[0]-before.u),
-   parent.v+(parent.turned?fixture.approach[0]-before.u:fixture.approach[1]-before.v)
- ];
- if(parent.back&&approach){
-   approach[0]=2*parent.u+parent.w-approach[0];
-   approach[1]=2*parent.v+parent.d-approach[1];
- }
- return {...fixture,u:parent.u+u,v:parent.v+v,
+ const frame=fixtureFrame(parent),x=fixture.u-before.u,y=fixture.v-before.v;
+ const a=frame.point(x,y,0),b=frame.point(x+fixture.w,y+fixture.d,0);
+ const approach=fixture.approach?frame.point(fixture.approach[0]-before.u,fixture.approach[1]-before.v,0).slice(0,2):null;
+ return {...fixture,u:Math.min(a[0],b[0]),v:Math.min(a[1],b[1]),
    w:parent.turned?fixture.d:fixture.w,d:parent.turned?fixture.w:fixture.d,
    artFlip:Boolean(fixture.artFlip)!==Boolean(parent.turned),
    turned:!!parent.turned,back:!!parent.back,approach};
@@ -341,8 +332,24 @@ export function drawRoom(renderer,open,extra=0,walls={u:true,v:true},includeSash
    renderer.shadeBand([floor(-e,-e+.08),floor(end,-e+.08),floor(end,-e+.46),floor(-e,-e+.46)],true);
  }
 }
+const {left:windowLeft,right:windowRight,top:windowTop,bottom:windowBottom}=windowFrame;
+const windowPlane=room.v-roomEdge-.006;
+export const roomWindowCorners=[
+ [room.u+windowLeft,windowPlane,windowTop],[room.u+windowRight,windowPlane,windowTop],
+ [room.u+windowRight,windowPlane,windowBottom],[room.u+windowLeft,windowPlane,windowBottom]
+];
 export function drawRoomWindow(renderer,image,visible=true){
- const {left,right,bottom,top}=windowFrame,v=room.v-roomEdge-.006;
- renderer.windowPanel([[room.u+left,v,top],[room.u+right,v,top],
-   [room.u+right,v,bottom],[room.u+left,v,bottom]],7,image,visible);
+ renderer.windowPanel(roomWindowCorners,7,image,visible);
+}
+
+// Fit the window lintel and the near floor edge into the desktop's actual panel.
+export function desktopWindowFrame(width,height,centre,yaw,extra,preferredScale){
+ const unit=camera({width:0,height:0,pixelsPerMeter:1,...centre,yaw});
+ const high=Math.min(...roomWindowCorners.slice(0,2).map(([u,v,z])=>project(unit,{u,v,z:z+.14}).y));
+ const end=roomEdge+extra;
+ const floor=[[-roomEdge,-roomEdge],[end,-roomEdge],[end,end],[-roomEdge,end]];
+ const low=Math.max(...floor.map(([u,v])=>project(unit,{u:room.u+u,v:room.v+v}).y));
+ const aspect=height/Math.max(1,width);
+ const scale=Math.min(preferredScale,aspect*.96/(low-high));
+ return {scale,offset:-(high+low)*.5*scale/aspect};
 }

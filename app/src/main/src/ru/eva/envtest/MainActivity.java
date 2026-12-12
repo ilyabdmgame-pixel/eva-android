@@ -44,7 +44,8 @@ public final class MainActivity extends Activity implements CodexService.Listene
   private static final PetAppPolicy.ChatVisibility visibleChats=new PetAppPolicy.ChatVisibility();
   private WebView web;
   private long chatRendererLostAt=-1;
-  private static final int CHAT_SURFACE=0xff10141c;
+  private static final int CHAT_SURFACE=0xff141124;
+  private String pendingPanel,lastInsets;
   private LinearLayout chatCover;
   private boolean assistantVoice=false, petChat=false, resumed=false, pendingPetPermission=false;
   private boolean capturingMaterial;
@@ -83,7 +84,9 @@ public final class MainActivity extends Activity implements CodexService.Listene
     public void onServiceDisconnected(android.content.ComponentName n){service=null;showWelcome("Связь со средой потеряна");}
   };
   public void changed(){if(service==null)return;if(!service.url.isEmpty()){if(!service.url.equals(loadedUrl)){loadedUrl=service.url;showWeb(loadedUrl);}}else showWelcome(service.status);}
-  @Override public void onCreate(Bundle b){super.onCreate(b);updateLaunchMode(getIntent());if(isAssist(getIntent()))EvaVoiceService.setChatActive(true);enableFullscreen();getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(this::updatePetIme);getWindow().setStatusBarColor(Color.rgb(21,25,35));setupNativeTts();assistantPending=isAssist(getIntent());startBackend();}
+  @Override public void onCreate(Bundle b){super.onCreate(b);updateLaunchMode(getIntent());if(isAssist(getIntent()))EvaVoiceService.setChatActive(true);enableFullscreen();getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(this::updatePetIme);getWindow().setStatusBarColor(CHAT_SURFACE);
+    getWindow().getDecorView().post(()->EvaDestinations.refreshShortcuts(this));
+    setupNativeTts();assistantPending=isAssist(getIntent());startBackend();}
   private boolean isAssist(Intent i){return Intent.ACTION_ASSIST.equals(i.getAction())||Intent.ACTION_VOICE_COMMAND.equals(i.getAction());}
   private boolean petComposer(){return petChat&&petAnchor!=null;}
   static PetAppPolicy.Presentation petPresentation(){return visibleChats.presentation();}
@@ -92,6 +95,12 @@ public final class MainActivity extends Activity implements CodexService.Listene
     CodexService.refreshPet();
   }
   private void updateLaunchMode(Intent i){
+    pendingPanel=EvaDestinations.panel(i);
+    if(pendingPanel!=null){
+      pendingRoomChat=0;
+      i.removeExtra(ROOM_CHAT);
+      i.setAction(Intent.ACTION_MAIN);
+    }
     if(i.hasExtra(ROOM_CHAT)){
       pendingRoomChat=i.getBooleanExtra(ROOM_CHAT,false)?2:1;
       i.removeExtra(ROOM_CHAT);
@@ -145,6 +154,51 @@ public final class MainActivity extends Activity implements CodexService.Listene
     }
     if(editorActive)ideal=gap;
     lp.y=area.top+Math.max(gap,Math.min(area.height()-lp.height-gap,ideal));
+  }
+  private void updateChatInsets(){
+    if(web==null||!pageReady||assistantVoice||petChat||web.getWidth()<=0)return;
+    android.view.WindowInsets insets=web.getRootWindowInsets();
+    if(insets==null)return;
+    float density=getResources().getDisplayMetrics().density;
+    int[] at=new int[2];web.getLocationInWindow(at);
+    int left=0,top=0,right=0,bottom=0,header=0,leftTrack=web.getWidth()/2;
+    if(Build.VERSION.SDK_INT>=28&&insets.getDisplayCutout()!=null){
+      android.view.DisplayCutout cut=insets.getDisplayCutout();
+      top=Math.max(0,cut.getSafeInsetTop()-at[1]);bottom=cut.getSafeInsetBottom();
+      left=Math.max(0,cut.getSafeInsetLeft()-at[0]);right=cut.getSafeInsetRight();
+      for(Rect hole:cut.getBoundingRects()){
+        if(hole.top>at[1]+66*density||hole.bottom<=at[1])continue;
+        // Put both control clusters below any off-centre cutout or unusually wide notch.
+        if(hole.left-at[0]<148*density||web.getWidth()-hole.right+at[0]<152*density)
+          header=Math.max(header,hole.bottom-at[1]);
+        else leftTrack=Math.min(leftTrack,hole.left-at[0]-Math.round(4*density));
+      }
+    }
+    if(Build.VERSION.SDK_INT>=31){
+      for(int position=0;position<4;position++){
+        android.view.RoundedCorner corner=insets.getRoundedCorner(position);
+        if(corner==null)continue;
+        int pad=(int)Math.ceil(corner.getRadius()*(1-Math.sqrt(.5)));
+        if(position<2)top=Math.max(top,pad);else bottom=Math.max(bottom,pad);
+        if(position==0||position==3)left=Math.max(left,pad);else right=Math.max(right,pad);
+      }
+    }
+    if(Build.VERSION.SDK_INT>=30){
+      android.graphics.Insets bars=insets.getInsets(android.view.WindowInsets.Type.navigationBars());
+      int width=getWindow().getDecorView().getWidth(),height=getWindow().getDecorView().getHeight();
+      bottom=Math.max(bottom,bars.bottom-Math.max(0,height-web.getHeight()-at[1]));
+      left=Math.max(left,bars.left-at[0]);
+      right=Math.max(right,bars.right-Math.max(0,width-web.getWidth()-at[0]));
+    }
+    String[] edges={"top","right","bottom","left","header-inset","left-track"};
+    int[] values={top,right,bottom,left,header,leftTrack};
+    StringBuilder code=new StringBuilder();
+    for(int i=0;i<edges.length;i++){
+      code.append("document.documentElement.style.setProperty('--chat-").append(edges[i])
+        .append("','").append((int)Math.ceil(values[i]/density)).append("px');");
+    }
+    String js=code.toString();
+    if(!js.equals(lastInsets)){lastInsets=js;web.evaluateJavascript(js,null);}
   }
   private void enableFullscreen(){
     int surface=petChat||assistantVoice?Color.TRANSPARENT:CHAT_SURFACE;
@@ -209,6 +263,13 @@ public final class MainActivity extends Activity implements CodexService.Listene
         ");document.body.classList.toggle('eva-pet-compose-details',"+(usesSmallComposer()&&petComposerDetails)+
         ");window.evaPetComposer?.("+usesSmallComposer()+", "+themed+");window.evaPetWorkCards?.("+petChat+")",null);
     web.evaluateJavascript("window.evaRefreshMaterials?.()",null);
+    if(!themed){
+      updateChatInsets();
+      if(pendingPanel!=null){
+        String key=pendingPanel;pendingPanel=null;
+        web.evaluateJavascript("window.evaOpenPanel?.("+JSONObject.quote(key)+")",null);
+      }
+    }
     if(assistantPending){assistantPending=false;web.evaluateJavascript("window.evaStartAssistant?.()",null);}
     if(pendingRoomChat!=0){
       web.evaluateJavascript("window.evaOpenRoomChat?.("+(pendingRoomChat==2)+")",null);
@@ -216,13 +277,13 @@ public final class MainActivity extends Activity implements CodexService.Listene
     }
   }
   private void startBackend(){if(bound){if(service!=null)changed();return;}showWelcome("Запускаю Еву…");Intent i=new Intent(this,CodexService.class);startService(i);bound=bindService(i,connection,BIND_AUTO_CREATE);}
-  private void showWelcome(String explanation){discardChatView();loadedUrl="";LinearLayout layout=new LinearLayout(this);layout.setOrientation(1);layout.setGravity(android.view.Gravity.CENTER);layout.setPadding(40,80,40,40);layout.setBackgroundColor(Color.rgb(20,25,35));TextView title=new TextView(this);title.setText("Ева");title.setTextSize(28);title.setTextColor(Color.rgb(151,222,199));title.setGravity(android.view.Gravity.CENTER);layout.addView(title);TextView info=new TextView(this);info.setText(explanation);info.setTextSize(16);info.setTextColor(Color.LTGRAY);info.setGravity(android.view.Gravity.CENTER);LinearLayout.LayoutParams textParams=new LinearLayout.LayoutParams(-2,-2);textParams.setMargins(0,20,0,28);layout.addView(info,textParams);if(explanation.contains("Запуска")||explanation.contains("Подготавли")||explanation.contains("Перенош")){android.widget.ProgressBar progress=new android.widget.ProgressBar(this);layout.addView(progress,new LinearLayout.LayoutParams(56,56));}if(explanation.startsWith("Ошибка запуска:")||explanation.startsWith("Среда остановлена")){
+  private void showWelcome(String explanation){discardChatView();loadedUrl="";LinearLayout layout=new LinearLayout(this);layout.setOrientation(1);layout.setGravity(android.view.Gravity.CENTER);layout.setPadding(40,80,40,40);layout.setBackgroundColor(CHAT_SURFACE);TextView title=new TextView(this);title.setText("Ева");title.setTextSize(28);title.setTextColor(Color.rgb(202,177,255));title.setGravity(android.view.Gravity.CENTER);layout.addView(title);TextView info=new TextView(this);info.setText(explanation);info.setTextSize(16);info.setTextColor(Color.LTGRAY);info.setGravity(android.view.Gravity.CENTER);LinearLayout.LayoutParams textParams=new LinearLayout.LayoutParams(-2,-2);textParams.setMargins(0,20,0,28);layout.addView(info,textParams);if(explanation.contains("Запуска")||explanation.contains("Подготавли")||explanation.contains("Перенош")){android.widget.ProgressBar progress=new android.widget.ProgressBar(this);progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xffc7afff));layout.addView(progress,new LinearLayout.LayoutParams(56,56));}if(explanation.startsWith("Ошибка запуска:")||explanation.startsWith("Среда остановлена")){
       Button retry=new Button(this);retry.setText("Запустить заново");layout.addView(retry);
       retry.setOnClickListener(v->{if(service!=null){service.retry();showWelcome("Запускаю Еву…");}else startBackend();});
     }
     setContentView(layout);layout.setAlpha(0f);layout.animate().alpha(1f).setDuration(450).start();}
   private void discardChatView(){
-    pageReady=false;chatCover=null;
+    pageReady=false;chatCover=null;lastInsets=null;
     if(web==null)return;
     WebView old=web;web=null;
     if(old.getParent() instanceof ViewGroup)((ViewGroup)old.getParent()).removeView(old);
@@ -232,7 +293,7 @@ public final class MainActivity extends Activity implements CodexService.Listene
     LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
     box.setGravity(android.view.Gravity.CENTER);int padding=Math.round(12*getResources().getDisplayMetrics().density);
     box.setPadding(padding,padding,padding,padding);box.setBackgroundColor(CHAT_SURFACE);
-    TextView label=new TextView(this);label.setText(message);label.setTextColor(0xffd9e8e7);
+    TextView label=new TextView(this);label.setText(message);label.setTextColor(0xffe6deff);
     label.setGravity(android.view.Gravity.CENTER);box.addView(label);return box;
   }
   private void chatRetryButton(LinearLayout box,String url){
@@ -249,6 +310,11 @@ public final class MainActivity extends Activity implements CodexService.Listene
       chatFailure(url,"Android WebView недоступен. Включи или обнови системный WebView и открой чат снова.");return;
     }
     web.setBackgroundColor(petChat||assistantVoice?Color.TRANSPARENT:CHAT_SURFACE);
+    web.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->updateChatInsets());
+    web.setOnApplyWindowInsetsListener((v,insets)->{
+      v.post(this::updateChatInsets);
+      return v.onApplyWindowInsets(insets);
+    });
     boolean[] retried={false},failed={false};
     web.getSettings().setJavaScriptEnabled(true);web.getSettings().setMediaPlaybackRequiresUserGesture(false);web.getSettings().setDomStorageEnabled(true);WebView.setWebContentsDebuggingEnabled((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0);web.getSettings().setAllowFileAccess(false);web.getSettings().setAllowContentAccess(true);web.addJavascriptInterface(new NativeVoiceBridge(),"NativeVoice");web.addJavascriptInterface(new EvaBridge(),"EvaApp");web.addJavascriptInterface(new NativePhoneBridge(),"NativePhone");web.setWebViewClient(new WebViewClient(){@Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest request){
     Uri target=request.getUrl();
@@ -555,8 +621,14 @@ public final class MainActivity extends Activity implements CodexService.Listene
       try{PetResultFile.view(MainActivity.this,path);}catch(Exception e){Toast.makeText(MainActivity.this,"Не удалось открыть файл",Toast.LENGTH_SHORT).show();}
     });}
     @JavascriptInterface public String presenceProfile(){return EvaPresence.webProfile(MainActivity.this);}
+    @JavascriptInterface public void requestEvaSurface(String key){
+      if(!"widget".equals(key)&&!"tile".equals(key))return;
+      runOnUiThread(()->{
+        if(resumed&&!petChat&&!assistantVoice&&pageReady)EvaDestinations.requestSurface(MainActivity.this,key);
+      });
+    }
     @JavascriptInterface public void openHome(){
-      runOnUiThread(()->{if(Home.enabled(MainActivity.this))Home.openDefaultHome(MainActivity.this);});
+      runOnUiThread(()->{if(Home.enabled(MainActivity.this))Home.openWorkspace(MainActivity.this);});
     }
     @JavascriptInterface public boolean homeEnabled(){return Home.enabled(MainActivity.this);}
     @JavascriptInterface public void openPetResult(String path){runOnUiThread(()->{

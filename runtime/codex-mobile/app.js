@@ -17,7 +17,7 @@ const jump=document.createElement('button');
 jump.id='latest-message';
 jump.type='button';
 jump.hidden=true;
-jump.textContent='↓';
+jump.innerHTML=uiIcon('down');
 jump.setAttribute('aria-label','К последнему сообщению');
 $('composer').prepend(jump);
 let followMessages=true;
@@ -373,7 +373,13 @@ function finishPendingRequest(id){pendingThreadRequests.delete(String(id));rende
 function receiveThreadRequest(m){if(m.method!=='item/tool/requestUserInput'&&!m.method.includes('requestApproval')){message('Запрос требует терминальной версии: '+m.method);api('/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:m.id,error:{code:-32601,message:'Unsupported by mobile interface'}})}).catch(()=>{});return}const id=String(m.id);if(pendingThreadRequests.has(id))return;const owner=requestOwner(m);pendingThreadRequests.set(id,{owner,message:m});if(owner===thread&&$('approval').hidden)renderPendingRequest();else if(!owner){$('thread-status').textContent='Есть запрос без указания чата; нельзя надёжно определить его источник';message('Есть запрос от фоновой задачи, но его чат не указан. Я не стану показывать его как запрос этого разговора.')} if(!$('sidebar').hidden)list()}
 function backgroundStatus(id){if([...pendingThreadRequests.values()].some(x=>x.owner===id))return ' · нужен ответ';return (runningThreads.has(id)||activeGroups.has(id))?' · работает':''}
 
-function message(text,cls='info',destination=$('messages')){const el=document.createElement('div');el.className=cls==='info'?'info':'message '+cls;el.textContent=text;if(cls!=='info')renderMessageImage(el,text);if(cls!=='info'){el.tabIndex=0;el.title='Нажмите, чтобы изменить ширину';el.addEventListener('click',()=>{if(!window.getSelection()?.toString()){el.classList.toggle('expanded')}});el.addEventListener('keydown',event=>{if(event.target===el&&(event.key==='Enter'||event.key===' ')){event.preventDefault();el.classList.toggle('expanded')}})}if(cls!=='info'&&destination===transcript)transcript.querySelector('.welcome')?.remove();
+function message(text,cls='info',destination=$('messages')){const el=document.createElement('div');el.className=cls==='info'?'info':'message '+cls;el.textContent=text;if(cls!=='info')renderMessageImage(el,text);if(cls!=='info'){el.tabIndex=0;el.title='Действия с сообщением';
+  const toggle=()=>window.evaToggleMessage?window.evaToggleMessage(el):el.classList.toggle('expanded');
+  el.addEventListener('click',event=>{
+   if(!event.target.closest('a,button,input,textarea,select,.eva-poll')&&!window.getSelection()?.toString())toggle();
+  });
+  el.addEventListener('keydown',event=>{if(event.target===el&&(event.key==='Enter'||event.key===' ')){event.preventDefault();toggle()}});
+ }if(cls!=='info'&&destination===transcript)transcript.querySelector('.welcome')?.remove();
  destination.append(el);
  if(!renderingHistory&&(cls==='user'||followMessages))scrollToLatest();
  if(cls!=='info')saveJournal();return el}
@@ -519,7 +525,7 @@ async function openThread(id){
 async function openWorkshop(){const status=$('thread-status'),button=$('workshop-open');if(!canLeaveChat()){status.textContent='Сначала сохраните текст, завершите отправку или ответьте на запрос';return}button.disabled=true;const seq=++threadSwitchSequence;status.textContent='Ищу мастерскую…';try{const {id}=await api('/workshop/open',{method:'POST'});if(seq===threadSwitchSequence){localStorage.setItem('eva-workshop-thread-id',id);await openThread(id)}}catch(e){if(seq===threadSwitchSequence)status.textContent='Не удалось открыть мастерскую: '+e.message}finally{button.disabled=false}}
 $('workshop-open').onclick=openWorkshop;
 const openHomeButton = $('home-open');
-openHomeButton.insertAdjacentHTML('afterbegin',uiIcon('home'));
+if(!openHomeButton.querySelector('.ui-icon'))openHomeButton.insertAdjacentHTML('afterbegin',uiIcon('home'));
 openHomeButton.hidden = !window.EvaApp?.openHome || window.EvaApp.homeEnabled?.() === false;
 openHomeButton.onclick = () => window.EvaApp.openHome();
 $('work-server-open').onclick=async()=>{const status=$('thread-status');if(!canLeaveChat()){status.textContent='Сначала сохраните текст, завершите отправку или ответьте на запрос';return}status.textContent='Открываю рабочий чат…';try{await api('/ui/open-thread',{method:'POST',headers:{'Content-Type':'application/json'}});status.textContent='Открываю рабочий чат…'}catch(e){status.textContent='Не удалось открыть рабочий чат: '+e.message}};
@@ -1312,7 +1318,7 @@ function bindChatFade(){
   frame=requestAnimationFrame(()=>{
    frame=null;
    const b=figure.getBoundingClientRect();
-   const {start,end}=mouthVisible()&&!document.body.classList.contains('keyboard-open')&&viewport.clientHeight>380&&b.height>0&&b.width>0&&messages.querySelector('.message')
+   const {start,end}=mouthVisible()&&!document.body.matches('.keyboard-open,.finding')&&viewport.clientHeight>380&&b.height>0&&b.width>0&&messages.querySelector('.message')
     ?chatFadeStops(viewport.getBoundingClientRect(),b)
     :{start:0,end:0};
    const key=start+':'+end;
@@ -1783,9 +1789,9 @@ setInterval(()=>{if(!document.hidden)followTownChat()},2200);
  open.innerHTML=uiIcon('folder');
  open.append(materialLabel);
  open.id='materials-open';
- $('new').after(open);
+ document.querySelector('#sidebar .chat-destinations').prepend(open);
  function close(){panel.hidden=true;document.body.classList.remove('materials-visible');list.replaceChildren();}
- bar.append(title,button('Закрыть',close));panel.append(bar,list);document.body.append(panel);
+ const dismiss=button('Закрыть',close);dismiss.setAttribute('aria-label','Закрыть материалы');dismiss.innerHTML=uiIcon('close');bar.append(title,dismiss);panel.append(bar,list);document.body.append(panel);
  let owner=null,previewThread=null;
  function draft(text,files=[]){
   if(threadSwitching||savingDraft||attachments.length+pendingUploads.size+files.length>20){
@@ -1915,7 +1921,8 @@ setInterval(()=>{if(!document.hidden)followTownChat()},2200);
  window.evaRefreshMaterials();
 })();
 window.evaChatBack=()=>{
- const dialog=$('photo-viewer')||document.querySelector('dialog[open]');
+ if(window.evaBackToTray?.())return true;
+ const dialog=document.querySelector('dialog[open]');
  if(dialog?.open){dialog.close();return true}
  if(window.evaCloseMaterials?.())return true;
  if(avatarPreviewActive){closeAvatarPreview();return true}
@@ -1924,5 +1931,229 @@ window.evaChatBack=()=>{
   if(panel&&!panel.hidden){$(id+'-close')?.click();return panel.hidden}
  }
  if(!sidebar.hidden){sidebar.hidden=true;return true}
+ if(window.evaCloseChatTools?.())return true;
  return false;
 };
+
+// The chat, the launcher and Android shortcuts all enter through the same safe, named panels.
+// No native destination can synthesize a message, arm the microphone or submit a form.
+(() => {
+ const body=document.body, tray=$('action-tray'),trayBody=$('tray-body');
+ const search=$('find-conversation'),field=$('find-text'),count=$('find-count');
+ const reading=$('reading-mode'),notice=$('violet-notice');
+ let noticeTimer,marked,results=[],pointer=-1,selected=null;
+ const compact=()=>body.matches('.eva-pet-chat,.eva-pet-compose,.eva-voice-session');
+ function flash(text){
+  notice.textContent=text;notice.hidden=false;
+  clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>{notice.hidden=true},3800);
+ }
+ function greeting(){
+  const hour=new Date().getHours();
+  $('greeting-text').textContent=hour<5?'Не спится?':hour<12?'Доброе утро!':hour<18?'Добрый день!':'Добрый вечер!';
+ }
+ greeting();
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)greeting()});
+ function updateReading(){
+  reading.setAttribute('aria-pressed',String(avatarStage.hidden));
+  reading.setAttribute('aria-label',avatarStage.hidden?'Вернуть портрет Евы':'Режим чтения');
+  reading.innerHTML=uiIcon(avatarStage.hidden?'avatar':'read');
+ }
+ updateReading();
+ new MutationObserver(updateReading).observe(avatarStage,{attributes:true,attributeFilter:['hidden']});
+ reading.onclick=()=>{
+  const bottom=followMessages;showAvatar(avatarStage.hidden);
+  if(bottom)requestAnimationFrame(scrollToLatest);
+ };
+ function control(title,icon,action){
+  const button=document.createElement('button');
+  button.type='button';button.setAttribute('aria-label',title);button.title=title;
+  button.innerHTML=uiIcon(icon);
+  button.onclick=action;return button;
+ }
+ function textOf(el){return el?.dataset.rawText??el?.textContent??''}
+ // Search across messages, with one result per message. The markdown, poll and image nodes stay intact.
+ const normalize=value=>value.toLocaleLowerCase('ru-RU').replaceAll('ё','е');
+ function clearMatch(){
+  marked?.classList.remove('found-message');marked=null;
+  CSS.highlights?.delete('eva-match');
+ }
+ function showMatch(index){
+  clearMatch();
+  pointer=results.length?(index+results.length)%results.length:-1;
+  $('find-prev').disabled=$('find-next').disabled=results.length<2;
+  count.textContent=!field.value.trim()?'':pointer===-1?'Нет':(pointer+1)+' / '+results.length;
+  if(pointer===-1)return;
+  marked=results[pointer];marked.classList.add('found-message');
+  followMessages=false;
+  const query=normalize(field.value.trim()),walker=document.createTreeWalker(marked,NodeFilter.SHOW_TEXT);
+  const hits=[];
+  for(let n=walker.nextNode();n;n=walker.nextNode()){
+   const value=normalize(n.data);
+   for(let i=value.indexOf(query);i>=0&&hits.length<160;i=value.indexOf(query,i+query.length)){
+    if(i+query.length>n.length)continue;
+    const r=document.createRange();r.setStart(n,i);r.setEnd(n,i+query.length);hits.push(r);
+   }
+  }
+  if(hits.length&&CSS.highlights&&window.Highlight)CSS.highlights.set('eva-match',new Highlight(...hits));
+  const rect=hits[0]?.getBoundingClientRect()||marked.getBoundingClientRect();
+  const bounds=transcript.getBoundingClientRect();
+  transcript.scrollTop+=rect.top-bounds.top-Math.max(8,(bounds.height-Math.min(rect.height,bounds.height))/2);
+ }
+ function find(){
+  const q=normalize(field.value.trim());
+  results=q?[...transcript.querySelectorAll('.message')].filter(el=>normalize(textOf(el)).includes(q)):[];
+  showMatch(results.length-1);
+ }
+ function endFind(){
+  if(search.hidden)return false;
+  clearMatch();search.hidden=true;field.value='';field.blur();body.classList.remove('finding');
+  results=[];pointer=-1;count.textContent='';
+  return true;
+ }
+ function startFind(){
+  notice.hidden=true;deselect();search.hidden=false;body.classList.add('finding');
+  field.focus({preventScroll:true});find();
+ }
+ field.oninput=find;
+ field.onkeydown=e=>{
+  if(e.key==='Escape'){e.preventDefault();endFind();}
+  if(e.key==='Enter'&&!e.isComposing){e.preventDefault();showMatch(pointer+(e.shiftKey?1:-1));}
+ };
+ $('find-close').onclick=endFind;
+ $('find-prev').onclick=()=>showMatch(pointer-1);
+ $('find-next').onclick=()=>showMatch(pointer+1);
+ document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'&&!compact()&&!isCovered()&&sidebar.hidden){
+   e.preventDefault();startFind();
+  }
+ });
+ const tools=document.createElement('div');
+ tools.id='message-tools';tools.hidden=true;tools.setAttribute('role','group');tools.setAttribute('aria-label','Действия с сообщением');
+ const excerpt=document.createElement('span');
+ $('form').before(tools);
+ function deselect(){
+  if(!selected)return false;
+  selected.classList.remove('expanded');selected=null;tools.hidden=true;excerpt.textContent='';return true;
+ }
+ function select(el){
+  if(!transcript.contains(el))return;
+  if(compact()){el.classList.toggle('expanded');return;}
+  if(el===selected){deselect();return;}
+  deselect();endFind();selected=el;el.classList.add('expanded');
+  excerpt.textContent=textOf(el).trim().slice(0,100);tools.hidden=false;
+ }
+ window.evaToggleMessage=select;
+ function convert(kind){
+  if(!selected?.isConnected){deselect();return;}
+  const text=textOf(selected).trim();
+  notice.hidden=true;
+  if(!text)return;
+  if(kind==='share'){
+   if(text.length>100000){flash('Слишком длинное сообщение для отправки через Android.');return;}
+   window.EvaApp.shareAnswer(text);return;
+  }
+  if(kind==='note'){
+   if(!$('note-form').hidden){flash('Есть незаконченная заметка. Сначала сохрани её или отмени.');$('notes-open').click();return;}
+   $('notes-open').click();$('notes-new').click();$('note-text').value=text;
+   $('note-form').scrollIntoView({block:'nearest'});
+  }else if(kind==='task'){
+   const title=$('task-title');
+   if(title.value.trim()||$('task-due').value){flash('В поле уже есть задача. Сначала заверши её или очисти поле.');$('tasks-open').click();return;}
+   if(text.length>title.maxLength){flash('Для задачи нужно до '+title.maxLength+' символов. В заметку поместится весь ответ.');return;}
+   title.value=text.replace(/\s*\n\s*/g,' ');$('tasks-open').click();
+  }else if(kind==='quote'){
+   const draft=$('input'),before=draft.value;
+   draft.value=before+(before?'\n\n':'')+text.split('\n').map(line=>'> '+line).join('\n')+'\n\n';
+   draft.dispatchEvent(new Event('input',{bubbles:true}));draft.focus();
+   draft.setSelectionRange(draft.value.length,draft.value.length);
+  }
+  deselect();
+ }
+ tools.append(excerpt,control('Цитировать','reply',()=>convert('quote')),control('В заметки','note',()=>convert('note')),
+  control('В задачи','tasks',()=>convert('task')));
+ if(window.EvaApp?.shareAnswer)tools.append(control('Поделиться','share',()=>convert('share')));
+ tools.append(control('Снять выделение','close',deselect));
+ new MutationObserver(()=>{
+  if(selected&&!selected.isConnected)deselect();
+  if(!search.hidden&&marked&&!marked.isConnected){endFind();}
+ }).observe(transcript,{childList:true});
+ $('input').addEventListener('focus',()=>{endFind();deselect()});
+ function isCovered(){
+  return !!document.querySelector('dialog[open],#tasks-panel:not([hidden]),#notes-panel:not([hidden]),#models-panel:not([hidden]),#voice-settings:not([hidden]),#avatar-preview:not([hidden]),#material-panel:not([hidden])');
+ }
+ const targets={notes:'notes-open',tasks:'tasks-open',materials:'materials-open',home:'home-open',conversation:'conversation',
+  portrait:'avatar-preview-open',appearance:'appearance-open',voice:'voice-settings-open',model:'models-open',progress:'work-indicator'};
+ function go(key){
+  if(key==='android'){showSurfaces();return;}
+  if(tray.open)tray.close();
+  if(key==='search'){startFind();return;}
+  endFind();
+  if(key==='reading'){reading.click();return;}
+  if(key==='actions'){openTray();return;}
+  if(Object.hasOwn(targets,key))$(targets[key])?.click();
+ }
+ function showSurfaces(){
+  trayBody.replaceChildren();$('tray-title').textContent='Ева в Android';
+  for(const [key,name,detail,icon] of [
+   ['widget','Добавить виджет','Чат, заметки, задачи и действия в лаунчере с поддержкой виджетов.','tile'],
+   ['tile','Плитка в шторке','Открывает быстрые действия. Если плитки нет, добавь её через редактор шторки.','spark']
+  ]){
+   const b=control(name,icon,()=>window.EvaApp.requestEvaSurface(key));
+   b.className='android-action';b.dataset.surface=key;
+   const content=document.createElement('span'),strong=document.createElement('strong'),small=document.createElement('small');
+   strong.textContent=name;small.textContent=detail;content.append(strong,small);b.append(content);
+   b.insertAdjacentHTML('beforeend',uiIcon('open'));trayBody.append(b);
+  }
+  const tip=document.createElement('p');tip.className='android-tip';
+  tip.textContent='Удерживай значок Евы для быстрого доступа к заметкам, задачам и материалам. Доступность ярлыков зависит от лаунчера.';
+  const back=control('Назад','next',openTray);back.className='android-back';back.append('Назад');
+  trayBody.append(tip,back);tray.scrollTop=0;
+ }
+ function openTray(){
+  $('tray-title').textContent='Быстрые действия';
+  notice.hidden=true;deselect();endFind();trayBody.replaceChildren();
+  function group(title,options,layout){
+   const section=document.createElement('section');section.className=layout;
+   if(title){const h=document.createElement('h3');h.textContent=title;section.append(h);}
+   for(const [key,name,icon] of options){
+    if(key==='android'&&!window.EvaApp?.requestEvaSurface)continue;
+    if(key==='home'&&openHomeButton.hidden)continue;
+    if(key==='portrait'&&!window.EvaPortrait.stockEnabled())continue;
+    const button=control(name,icon,()=>go(key));
+    button.dataset.panel=key;
+    const label=document.createElement('span');label.textContent=name;button.append(label);
+    if(layout==='tray-list')button.insertAdjacentHTML('beforeend',uiIcon('next'));
+    section.append(button);
+   }
+   trayBody.append(section);
+  }
+  group('',[['notes','Заметки','note'],['tasks','Задачи','tasks'],['materials','Материалы','folder'],
+   ['search','Найти в чате','search'],['progress','Ход работы','activity'],['home','Дом Евы','home']],'tray-grid');
+  group('Общение',[
+   ['conversation',conversation?'Завершить разговор':'Голосовой разговор','waveform'],
+   ['reading',avatarStage.hidden?'Вернуть портрет':'Режим чтения','read'],
+   ['portrait','Мимика и жесты','avatar'],['appearance','Образ и характер','spark'],
+   ['voice','Голос и устройство','headphones'],['android','Виджет и плитка Android','tile'],['model','Модели и доступ','model']
+  ],'tray-list');
+  if(!tray.open)tray.showModal();tray.scrollTop=0;trayBody.scrollTop=0;
+ }
+ $('violet-actions').onclick=openTray;$('tray-close').onclick=()=>tray.close();
+ tray.addEventListener('click',e=>{
+  if(e.target!==tray)return;
+  const b=tray.getBoundingClientRect();
+  if(e.clientY<b.top||e.clientY>b.bottom||e.clientX<b.left||e.clientX>b.right)tray.close();
+ });
+ for(const b of $('chat-greeting').querySelectorAll('[data-panel]'))b.onclick=()=>go(b.dataset.panel);
+ window.evaOpenPanel=key=>{
+  if(!['notes','tasks','materials','actions'].includes(key)||compact())return false;
+  if(isCovered()){flash('Сначала закрой открытое окно. Черновик останется на месте.');return false;}
+  sidebar.hidden=true;deselect();go(key);return true;
+ };
+ new MutationObserver(()=>{
+  if(!compact())return;
+  if(tray.open)tray.close();
+  endFind();deselect();notice.hidden=true;
+ }).observe(body,{attributes:true,attributeFilter:['class']});
+ window.evaBackToTray=()=>{if(!tray.open||!tray.querySelector('.android-back'))return false;openTray();return true;};
+ window.evaCloseChatTools=()=>endFind()||deselect();
+})();

@@ -20,7 +20,7 @@ export function activityContacts(key,fixture,sample,origin,windowIsOpen,clear){
    Object.assign(contact,fridgeVisit(fixture,origin,stage,clear));
    contact.barrier=fridgeDoorPlane(fixture,stage);
    const weight=ease(Math.min(p/.10,(1-p)/.05,Math.max((.48-p)/.11,(p-.53)/.12)));
-   contact.grip={point:fridgeHandle(fixture,stage),side:fixture.turned?'left':'right',weight};
+   contact.grip={point:fridgeHandle(fixture,stage),side:'right',weight};
  }
  return contact;
 }

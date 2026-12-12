@@ -4,12 +4,12 @@ export function fixtureFrame(fixture) {
   const {u, v, z = 0, w, d, turned, back} = fixture;
   const width = turned ? d : w, depth = turned ? w : d;
   function point(x, y, height) {
-    const a = turned ? y : x, b = turned ? x : y;
+    const a = turned ? y : x, b = turned ? d-x : y;
     return [u + (back ? w - a : a), v + (back ? d - b : b), z + height];
   }
   function local([x,y,height]) {
     const a=back?u+w-x:x-u,b=back?v+d-y:y-v;
-    return [turned?b:a,turned?a:b,height-z];
+    return [turned?d-b:a,turned?a:b,height-z];
   }
   return {width, depth, point, local};
 }
@@ -44,9 +44,7 @@ export function roomMesh(renderer, fixture) {
     let tint = color;
     if (lit && material !== 'glow') {
       const normal = unit(cross(subtract(points[1], points[0]), subtract(points[2], points[0])));
-      // Reflection in either room axis changes winding, but never changes which side catches the light.
-      const sign = fixture.turned ? -1 : 1;
-      const diffuse = sign * (.19 * normal[0] + .08 * normal[1] + .48 * normal[2]);
+      const diffuse = .19 * normal[0] + .08 * normal[1] + .48 * normal[2];
       tint = shade(color, .77 + diffuse);
     }
     if (points.length === 4) renderer.panel(points, tint, material, id, uv);

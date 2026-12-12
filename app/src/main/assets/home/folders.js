@@ -2,6 +2,15 @@
 let groups;
 try{groups=JSON.parse(localStorage.getItem('folders'))}catch{}
 if(!Array.isArray(groups))groups=[{name:'Работа',keys:[]},{name:'Игры',keys:[]}];
+// Add slots once; keep the user's folder names, membership and subsequent deletions.
+if(!localStorage.getItem('desktopSixFolders')){
+ for(const name of ['Работа','Игры','Связь','Медиа','Файлы','Система']){
+  if(groups.length>=6)break;
+  if(!groups.some(group=>group.name===name))groups.push({name,keys:[]});
+ }
+ localStorage.setItem('folders',JSON.stringify(groups));
+ localStorage.setItem('desktopSixFolders','1');
+}
 function persistFolders(){localStorage.setItem('folders',JSON.stringify(groups));folderBar()}
 let extras={};
 try{extras=JSON.parse(localStorage.getItem('folderExtras'))||{}}catch{}
@@ -24,10 +33,8 @@ function moveToFolder(key,target){
 let folderTiles=[],drag=null,columns=1,rows=1,cellWidth=70,cellHeight=70;
 function arrangeFolders(){
  const bar=$('folders');
- bar.style.setProperty('--folder-top',Math.ceil(document.querySelector('header').getBoundingClientRect().bottom+8)+'px');
- columns=Math.max(1,Math.floor(bar.clientWidth/66));
- rows=Math.max(1,Math.floor(bar.clientHeight/70));
- cellWidth=bar.clientWidth/columns;cellHeight=Math.max(70,bar.clientHeight/rows);
+ columns=3;rows=2;
+ cellWidth=bar.clientWidth/columns;cellHeight=bar.clientHeight/rows;
  const maxRows=Math.max(rows,Math.ceil(folderTiles.length/columns));
  bar.classList.toggle('overflow',maxRows>rows);
  const occupied=new Set();
@@ -94,6 +101,11 @@ function wireFolder(button,owner,options){
 
 }
 
+const folderStyles=[
+   [/работ|дела/i,'work','brass'],[/игр/i,'game','lilac'],[/медиа|музык/i,'volume','clay'],
+   [/видео|видево|фото/i,'camera','clay'],[/связ|чат/i,'chat','ocean'],[/vpn|впн/i,'lock','ocean'],
+   [/файл|архив/i,'archive','sage'],[/систем|инструмент/i,'tune','perry'],[/магаз/i,'folder','brass']
+  ];
 function folderBar(){
  drag=null;folderTiles=[];
  const bar=$('folders');bar.replaceChildren();
@@ -103,9 +115,18 @@ function folderBar(){
    sheetOpener=event.currentTarget;
   });const tile=node('span',null,'tile');
   b.setAttribute('aria-haspopup','dialog');
-  const members=group.keys.map(key=>apps.find(a=>a.key===key)).filter(Boolean);
-  if(!members.length)tile.append(node('i',null,'art-icon folder-art'));else members.slice(0,4).forEach(a=>tile.append(icon(a)));
-  b.append(tile,node('span',group.name));bar.append(b);wireFolder(b,group);
+  const style=folderStyles.find(([pattern])=>pattern.test(group.name));
+  const glyph=style?.[1]||'folder';
+  if(glyph==='lock'||glyph==='camera'){
+   const path=glyph==='lock'?'M5 8h10v8H5z M7 8V5a3 3 0 0 1 6 0v3 M10 11v2':'M2 5h16v12H2z M2 8h16 M4 5l2 3m3-3 2 3m3-3 2 3 M8 10l4 2-4 2z';
+   tile.innerHTML='<svg class="ui-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="'+path+'"/></svg>';
+  }else tile.innerHTML=EvaIcons.html(glyph);
+  b.dataset.material=style?.[2]||['brass','sage','ocean'][i%3];
+  const count=apps.filter(app=>group.keys?.includes(app.key)).length;
+  const spine=node('span',null,'folder-spine'),name=node('span',group.name,'folder-title'),number=node('small',String(count),'folder-count');
+  if(!count)number.textContent='';number.setAttribute('aria-hidden','true');spine.append(tile,number);
+  b.setAttribute('aria-label',group.name+' · приложений '+count);
+  b.append(spine,name);bar.append(b);wireFolder(b,group);
  });
  for(const shortcut of extras.shortcuts){
   const app=apps.find(entry=>entry.key===shortcut.key);
@@ -121,12 +142,6 @@ function folderBar(){
   };
   bar.append(button);wireFolder(button,shortcut,options);
  }
- const loose=btn(null,'folder',()=>{
-  drawerSection='loose';drawer();
- });
- const tile=node('span',null,'tile');tile.append(node('i',null,'art-icon grid-art'));
- loose.append(tile,node('span','Вне папок'));bar.append(loose);wireFolder(loose,extras.inbox=extras.inbox??{});
- const add=btn(null,'newfolder',()=>nameFolder(-1));add.append(node('i',null,'art-icon add-art'));add.setAttribute('aria-label','Новая папка');bar.append(add);wireFolder(add,extras.add=extras.add??{});
  arrangeFolders();
 }
 function nameFolder(i){
@@ -204,4 +219,5 @@ function editFolder(i){
 
 function resizeFolders(){if(!drag&&folderTiles.length)arrangeFolders()}
 new ResizeObserver(resizeFolders).observe(document.querySelector('header'));
+new ResizeObserver(resizeFolders).observe(document.getElementById('folders'));
 window.addEventListener('resize',resizeFolders);

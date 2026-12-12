@@ -1,9 +1,10 @@
+import {pixelRoom} from './pixel-room.mjs';
 import {roomSeat,seatMotion,seatSample} from './seat-motion.mjs';
 import {reverseCells} from './reverse-cells.mjs';
 import {createEvaAnimator,uvz} from './eva-rig.mjs';
 import {evaModel} from './eva-model.mjs';
 import {drawEvaProps} from './eva-props.mjs';
-import {restoreTurn,nextTurn,turnFixture} from './prop-finish.mjs';
+import {restoreTurn,nextTurn} from './prop-finish.mjs';
 import {objectLine} from './local-lines.mjs';
 import {propArt} from './prop-art.mjs';
 import {furnitureSurface} from './occlusion.mjs';
@@ -18,7 +19,7 @@ import {cameraDefaults,roomCamera,visibleRoomWalls,bindRoomCamera} from './room-
 import {roomSurface,hasRoomModel,drawRoomModel} from './room-models.mjs';
 import {fridgeVisit} from './room-appliances.mjs';
 import {createScene} from './render.mjs';
-import {room,roomOffset,roomEdge,roomView,expandedRoom,inRoom,fitsRoom,roomWindowFixture,roomWindowWidth,windowLatch,drawWindowSash,drawRoom,drawRoomWindow,
+import {room,roomOffset,roomEdge,roomView,expandedRoom,inRoom,fitsRoom,roomWindowFixture,roomWindowWidth,desktopWindowFrame,windowLatch,drawWindowSash,drawRoom,drawRoomWindow,
   attachedPosition,attachedFurniture,furnitureOwners as parents,roomFurniture,roomApproach,quiltApproach,drawBedding} from './room.mjs';
 import {computerGesture,computerLayout,drawComputer,drawFloorDecor,furnishingThumbnail,originalRoomDecor,studioRoomDecor,roomDesk,roomFurnishings,streamChair} from './room-furnishings.mjs';
 import {windowWeather,windowWeatherMoves} from './window-weather.mjs';
@@ -30,7 +31,7 @@ import {createStreamChat} from './stream-chat.mjs';
 import {district,districts,regionAt,worldPoint,worldObjects,paceRoute} from './district.mjs';
 import {initialEconomy,items,fixtureItems,fullness,apply as applyEconomy} from './economy.mjs';
 import {remark} from './remarks.mjs';
-import {seasons,weathers,widgetWeather,cityReading,climateAt,paletteFor} from './weather.mjs';
+import {seasons,weathers,widgetWeather,cityReading,climateAt,windowSun,paletteFor} from './weather.mjs';
 import {settings as soundSettings,audioVisible,ambience,footstep,audioState} from './audio.mjs';
 import {names as activityNames,lines as activityLines,prepareSound,sound} from './activities.mjs';
 
@@ -43,14 +44,14 @@ const town=townChat({world:worldSnapshot,apply:useNearby,note:statusNote,quip:()
 const canvas=$('scene');
 const EVA_ID=15;
 const animateEva=createEvaAnimator();
-const paintWindow=windowWeather(()=>{dirty=true;wake();});
+const paintWindow=windowWeather();
 const roomControls=()=>document.querySelectorAll('.now,.top-status,#folders button,#actions button,#dock,#town-mark:not([hidden]),#town-answer:not([hidden])');
 const speechLayer=$('speech');
 const speech=createSpeech(speechLayer,$('world-status'),roomControls);
 const streamChat=createStreamChat($('stream-chat'),canvas,roomControls);
 let renderer=null;
 const time=new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-const date=new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long'});
+const date=new Intl.DateTimeFormat('ru-RU',{weekday:'short',day:'numeric',month:'short'});
 const sectionNames=Object.fromEntries(districts.map(x=>[x.key,x.title]));
 let saved;
 try{saved=JSON.parse(localStorage.getItem('room'))}catch{}
@@ -65,6 +66,7 @@ let eva=remembered&&inRoom(remembered.u,remembered.v,.15,roomExtra)?{...remember
 const section=room.key;
 let center=roomView(roomExtra).centre;
 let cameraPose=roomCamera(saved.camera);
+let desktopCameraPose=roomCamera(saved.desktopCamera??{yaw:Math.PI*.385,zoom:1});
 const routines=JSON.parse(Desk.routines()).eva;
 const roomActivities=JSON.parse(Desk.roomActivities());
 const currentEntry=at=>scheduledPeriod(routines.entries,at);
@@ -79,7 +81,7 @@ const lamps=new Float32Array(16);
 const weatherOptions=saved.weatherOptions&&typeof saved.weatherOptions==='object'?saved.weatherOptions:{};
 let climate=climateAt(new Date(),weatherOptions),lastStepIndex=0;
 
-let nativeActive=true,active=!document.hidden,move=[],onArrival=null,direction='down-right',seated=null,carrying=null,selectTarget=null,dropAim=null;
+let nativeActive=true,active=!document.hidden,move=[],onArrival=null,direction='down',seated=null,carrying=null,selectTarget=null,dropAim=null;
 let timeline={},previousSlot=-1,latestClock=0;
 let weeklyQuota=null;
 let toyAim=null,flight=null,gesture=null,walkFacing=direction,walkPhase=0,walkSpeed=0,lastFloorQuip=0,floorQuip=0;
@@ -113,7 +115,7 @@ function attachedTo(child,parent){
  const base=child.id===streamChair.id?roomDefaults.get(child.id):modelsById.get(child.id);
  const attachment=attachedPosition(base,original,parent);
  if(child.id===streamChair.id){
-   return {...attachment,parts:(parent.turned?turnFixture(base):base).parts};
+   return {...attachment,parts:restoreTurn(base,parent,true).parts};
  }
  const surface=roomSurface(parent);
  if(surface!=null)attachment.z=surface;
@@ -208,19 +210,29 @@ function statusNote(text){speech.report(text,now());wake()}
 function pullClock(){
  const instant=new Date(),label=time.format(instant);
  if(weeklyQuota&&weeklyQuota.resetsAt*1000<=instant.getTime())publishWeeklyQuota(null);
- $('clock').textContent=label;$('calendar').textContent=date.format(instant);
+ $('focus-time').textContent=$('clock').textContent=label;$('calendar').textContent=date.format(instant).replace(/,\s*/, '\n');
  const connected=Desk.weatherState()==='connected';
  const widget=connected?widgetWeather(JSON.parse(Desk.weatherLabels())):{};
  const city=cityReading(JSON.parse(Desk.cityWeather()),instant.getTime());
  const sceneWeather=weatherOptions.weather||widget.weather||(weatherOptions.cityFallback!==false&&city?.weather);
- const updated=climateAt(instant,{...weatherOptions,weather:sceneWeather||'clear'});
- if(updated.weather!==climate.weather||updated.season!==climate.season||
+ const updated=climateAt(instant,{...weatherOptions,weather:sceneWeather});
+ if(updated.weather!==climate.weather||updated.season!==climate.season||updated.sunPosition!==climate.sunPosition||
     Math.round(updated.daylight*20)!==Math.round(climate.daylight*20))dirty=true;
  climate=updated;night=1-climate.daylight;
- const current=city&&!weatherOptions.weather
-   ?[city.temperature,city.description,city.stale?time.format(city.at):null].filter(Boolean).join(' · ')
-   :[widget.temperature,weathers[climate.weather].name+' за окном'].filter(Boolean).join(' · ');
- $('weather').textContent=current;
+ const usesCity=!weatherOptions.weather&&!widget.weather&&weatherOptions.cityFallback!==false&&city;
+ const current=usesCity?[city.temperature,city.description,city.stale?time.format(city.at):null].filter(Boolean).join(' · ')
+   :[widget.temperature,(sceneWeather?'':'Погода комнаты · ')+weathers[climate.weather].name].filter(Boolean).join(' · ');
+ const condition=weathers[climate.weather].name, icon={clear:climate.daylight<.3?'moon':'sun',rain:'rain',storm:'rain',snow:'snow',wind:'wind'}[climate.weather]||'cloud';
+ const temperature=usesCity?city.temperature:widget.temperature;
+ const description=usesCity?city.description:condition;
+ const source=usesCity&&city.stale?'на '+time.format(city.at):temperature?description:sceneWeather?'За окном':'В комнате';
+ if($('sky-icon').dataset.icon!==icon){
+   $('sky-icon').dataset.icon=icon;
+   $('sky-icon').innerHTML=EvaIcons.html(icon);
+ }
+ $('sky-value').textContent=temperature||description||condition;
+ $('sky-source').textContent=source;
+ $('weather').dataset.reading=current;
  $('weather').setAttribute('aria-label','Погода · '+current);
  try{timeline=JSON.parse(Desk.timeline())}catch{}
  const entry=currentEntry(instant);
@@ -336,7 +348,7 @@ function animateAction(action,id){
    desk:'reach',tableWipe:'reach',cup:'reach',bouquet:'reach',wash:'reach',flowers:'reach',
    record:'reach',television:'reach',vending:'reach',bin:'stoop',pickup:'stoop',pocketFixture:'stoop',togglePlaced:'stoop',carry:'stoop',shell:'stoop',fill:'stoop',plant:'stoop',pillow:'stoop',blanket:'stoop',kit:'stoop'
  }[action];
- if((motion||actionTime[action])&&!reduceMotion)gesture={motion:motion||'reach',id,start:now(),until:now()+(actionTime[action]||620)};
+ if((motion||actionTime[action])&&!reduceMotion)gesture={action,motion:motion||'reach',id,start:now(),until:now()+(actionTime[action]||620)};
 }
 function activityFixture(definition){
  return fixtures.find(item=>item.id===definition.fixture);
@@ -736,6 +748,7 @@ function tapAt(hit,longPress=false){
  const picked=objectList().find(o=>o.id===id);
  if(picked){
    if(longPress){select(picked);return}
+   if(picked.kind==='floorDecor'){walkTo(p.u,p.v);return;}
    const action=actionsFor(picked)[0][1];
    perform(picked,action);return;
  }
@@ -758,8 +771,8 @@ function layoutHUD(message){
  const o=layout.object;
  $('layout-palette').hidden=!!o;$('layout-delete').hidden=!o?.decor||layout.newItem;
  $('layout-name').textContent=o?o.name:'Расстановка';
- $('layout-hint').textContent=message||(o&&layout.pan?'Потяни комнату для обзора. Нажми «Обзор» ещё раз, чтобы поставить предмет.':o?'Коснись места или перетащи предмет':'Выбери предмет. Потяни пустое место, чтобы осмотреть комнату.');
- $('layout-pan').hidden=!o;$('layout-pan').setAttribute('aria-pressed',String(Boolean(layout.pan&&o)));
+ $('layout-hint').textContent=message||(o&&layout.pan?'Потяни комнату для обзора. Нажми «Обзор» ещё раз, чтобы поставить предмет.':o?'Коснись места или перетащи предмет':(pixelMode()?'Коснись мебели, затем места на полу.':'Выбери предмет. Потяни пустое место, чтобы осмотреть комнату.'));
+ $('layout-pan').hidden=!o||pixelMode();$('layout-pan').setAttribute('aria-pressed',String(Boolean(layout.pan&&o)));
  $('layout-rotate').hidden=!o||o.placementId!=null;
  $('layout-undo').hidden=!!o||!layout.undo.length;
  $('layout-angle').textContent=o?'Поворот · '+((o.back?180:0)+(o.turned?90:0))+'°':'Повернуть';
@@ -970,15 +983,132 @@ canvas.addEventListener('contextmenu',event=>{
 });
 
 function setRoomCamera(pose,save){
- cameraPose=roomCamera(pose);
- if(save){saved.camera={...cameraPose};storage();}
+ if(pixelMode()){
+   desktopCameraPose=roomCamera(pose);
+   if(save)saved.desktopCamera={...desktopCameraPose};
+ }else{
+   cameraPose=roomCamera(pose);
+   if(save)saved.camera={...cameraPose};
+ }
+ if(save)storage();
  dirty=true;wake();
 }
 const cancelOrbit=bindRoomCamera(canvas,{enabled:()=>renderer&&!sheet&&!layout&&!selectTarget&&!toyAim&&!dropAim,
- read:()=>cameraPose,write:setRoomCamera,releaseTouch:releaseHomePointer});
+ read:()=>pixelMode()?desktopCameraPose:cameraPose,write:setRoomCamera,releaseTouch:releaseHomePointer});
 
+const pixelCanvas=$('pixel-room');
+const roomShell=$('screen');
+let pixels;
+function makeFallbackRoom(){return pixelRoom(pixelCanvas,room,roomEdge,()=>{dirty=true;wake();},(hit,held)=>{
+ if(selectTarget||toyAim||dropAim)hit.id=0;
+ tapAt(hit,held);dirty=true;wake();
+},(phase,hit,drag)=>{
+ if(!layout)return false;
+ if(phase==='start'){
+   layout.pixelSelected=Boolean(layout.object);
+   if(!layout.object&&hit.id){
+     const picked=fixtures.find(o=>o.id===(parents.get(hit.id)||hit.id));
+     if(picked)chooseFixture(picked);
+   }
+ }else if(layout.object&&(drag||layout.pixelSelected))setDestination(hit.p);
+ return true;
+});}
+function pixelMode(){return !roomShell.classList.contains('room-3d');}
+function switchRoomView(detail){
+ roomShell.classList.toggle('room-3d',detail);
+ closeSheet();dirty=true;wake();
+}
+// Keep the interactive pixel camera in focus mode. The detailed 3D view has its own camera.
+function roomFocus(on){
+ roomShell.classList.toggle('room-focus',on);
+ closeSheet();dirty=true;wake();
+}
+window.exitRoomFocus=()=>{
+ if(roomShell.classList.contains('room-3d')){switchRoomView(false);return true;}
+ if(!roomShell.classList.contains('room-focus'))return false;
+ roomFocus(false);return true;
+};
+$('leave-3d').onclick=window.exitRoomFocus;
+$('focus-activities').onclick=()=>openRoomActivities();
+$('focus-items').onclick=openRoomObjects;
+$('focus-weather').onclick=openWeather;
+const contactClips={
+ eatSnack:'tea',books:'read',sellDrawing:'sketch',lamp:'reach',window:'air',draw:'sketch',coffee:'kettle',
+ radio:'vinyl',sell:'carry',desk:'write',tableWipe:'wipeDesk',cup:'tea',bouquet:'water',wash:'wash',
+ flowers:'water',record:'vinyl',television:'tv',vending:'reach',bin:'stoop',pickup:'stoop',pocketFixture:'stoop',
+ togglePlaced:'reach',carry:'carry',shell:'stoop',fill:'kettle',plant:'water',pillow:'fluff',blanket:'fold',kit:'stoop',
+ stove:'cook',basin:'wash',fridge:'fridge',computer:'computer',shower:'air',screen:'air',toilet:'stoop'
+};
+function desktopPose(t){
+ const transition=restMotion&&seatSample(restMotion,t,reduceMotion),action=roomActivity?.started?roomActivity:null;
+ let clip='idle',index=Math.floor(t/370)%8,point=transition||eva,seat=seated;
+ const flip=['left','up-left','down-left'].includes(direction);
+ if(transition&&!transition.complete){
+   clip=restMotion.to>restMotion.from?'sitDown':'standUp';
+   index=Math.min(7,Math.floor((t-restMotion.start)/Math.max(1,restMotion.duration)*8));
+   seat=transition.recline>.25?restMotion.seat:null;
+ }else if(move.length){
+   // The old engine names its axes for an isometric projection; the pixel room
+   // faces directly toward the back wall. Use the actual path vector here.
+   const dx=move[0].u-eva.u,dy=move[0].v-eva.v,ax=Math.abs(dx),ay=Math.abs(dy);
+   clip=carrying?'carry':ax>ay*2?'walkRight':ay>ax*2?(dy<0?'walkBack':'walkFront'):(dy<0?'walkBackSide':'walkFrontSide');
+   return {clip,index:reduceMotion?0:Math.floor(walkPhase*8/gait.stride)%8,flip:dx<0,point,seat};
+ }else if(flight&&t-flight.start<650){clip=flight.kind==='ball'?'throw':'plane';index=Math.min(7,Math.floor((t-flight.start)/80));}
+ else if(action){clip=action.key;index=Math.floor((action.sample?.seconds||0)*(['sleep','nap'].includes(clip)?1.9:clip==='read'?3:6))%8;}
+ else if(gesture){clip=contactClips[gesture.action]||gesture.motion||'reach';index=Math.min(7,Math.floor(8*(t-gesture.start)/(gesture.until-gesture.start)));}
+ else if(seated){clip=seated.sleep?'sleep':'rest';}
+ else if(carrying){clip='carry';}
+ else if(roomPulse){clip='greet';index=Math.min(7,Math.floor((t-roomPulse.start)/100));}
+ return {clip,index:reduceMotion?2:Math.max(0,index),flip,point,seat};
+}
+function furnitureState(o,t,playing){
+   const routinePose=playing?.sample;
+   const pressing=gesture?.id===o.id?Math.min(1,Math.max(0,(t-gesture.start)/(gesture.until-gesture.start))):null;
+   const uses=saved.houseUses?.[o.id]||0;
+   const progress=playing?.fixture?.id===o.id?routinePose.progress:pressing;
+   const change=useProgress(o.kind,playing?.key==='wash'&&playing.fixture.id===o.id?uses+1:uses,progress);
+   const opening=open=>pressing==null?Number(Boolean(open)):open?ease(pressing):1-ease(pressing);
+   return {drawer:opening(drawerOpen(o.id)),spin:saved.record?t*.001:0,
+     lit:(o.kind==='lamp'||o.kind==='placedLamp')&&lampIsOn(o),channel:saved.channel,painted:saved.draw,
+     kettleInHand:playing?.key==='kettle'&&playing.fixture.id===o.id,
+     stage:o.kind==='wardrobe'?opening(saved.cabinets?.[o.id]):change};
+ }
 function paint(t=now()){
- view=renderer.prepare(center,roomView(roomExtra).scale*cameraPose.zoom,roomOffset,cameraPose.yaw);
+ if(!renderer&&pixelMode()){
+   pixels??=makeFallbackRoom();
+   const rect=pixelCanvas.getBoundingClientRect();
+   view={width:pixelCanvas.width,height:pixelCanvas.height,cssWidth:rect.width,cssHeight:rect.height};
+   const act=desktopPose(t);
+   const toy=flight?{...flightPoint(flight,t),kind:flight.kind}:null;
+   const preview=layout?.object&&{...layout.object,...layout.point};
+   let objects=objectList();
+   if(preview){
+     objects=objects.map(o=>o.id===preview.id?preview:parents.get(o.id)===preview.id?attachedTo(o,preview):o);
+     if(layout.newItem&&layout.point)objects.push(preview);
+   }
+   if(carrying)objects=objects.map(o=>o.id===carrying?{...o,u:act.point.u+.22,v:act.point.v+.14,z:.48}:o);
+   const anchors=pixels.draw({climate,windowImage:paintWindow(t,climate,reduceMotion,100),objects,actor:act.point,expansion:roomExtra,flip:act.flip,
+     clip:act.clip,frameIndex:act.index,seat:act.seat,saved,revision:fixtureRevision,selection:preview,
+     issue:layout?.issue,toy,carried:carrying,narrow:move.length&&navigation.closeToFurniture(act.point),stateFor:o=>furnitureState(o,t,roomActivity?.started?roomActivity:null)});
+   motionFrames[EVA_ID]={clip:act.clip,frame:act.index};
+   speechAnchors=anchors;speechLayer.hidden=Boolean(sheet);
+   const head=anchors.get(EVA_ID);
+   town.anchor(head&&{x:head.x+rect.left,y:head.y+rect.top,feetY:head.feetY+rect.top},sheet);
+   let streamBounds;
+   if(roomActivity?.key==='computer'&&roomActivity.dialogue&&!sheet&&!town.composing){
+     const pc=anchors.get(27);if(pc)streamBounds=streamChat.layout(pc,t,null);
+   }else streamChat.hide();
+   speech.layout(anchors,pixelCanvas,streamBounds);paintCount++;return;
+ }
+ const desktop=pixelMode(),orbit=desktop?desktopCameraPose:cameraPose;
+ const focus=desktop&&!layout&&roomShell.classList.contains('room-focus');
+ const target=focus?{u:room.u+roomExtra/2,v:room.v+roomExtra/2}:center;
+ const extent=(roomEdge*2+roomExtra+.24)*(Math.abs(Math.cos(orbit.yaw))+Math.abs(Math.sin(orbit.yaw)));
+ const preferred=focus?.96/extent:roomView(roomExtra).scale*(desktop&&!layout?1.09:1);
+ const framing=desktop&&!layout&&visibleRoomWalls(orbit.yaw).v
+   ?desktopWindowFrame(canvas.clientWidth,Math.max(1,canvas.clientHeight),target,orbit.yaw,roomExtra,preferred)
+   :{scale:preferred,offset:desktop?.17:roomOffset};
+ view=renderer.prepare(target,framing.scale*orbit.zoom,framing.offset*orbit.zoom,orbit.yaw,desktop?320:0);
  paintCount++;
  const playing=roomActivity?.started?roomActivity:null;
  const routinePose=playing?.sample;
@@ -1015,9 +1145,9 @@ function paint(t=now()){
  const sources=[[room.u+.32,room.v-.8,2.47,.58+night*.52]];
  const marginPx=view.scale*.4;
  motionFrames={};
- renderer.setLightingFocus({...eva,z:.81},climate.daylight);
+ renderer.setLightingFocus({...eva,z:.81},climate.daylight,windowSun(climate));
  renderer.reset();
- const walls=visibleRoomWalls(cameraPose.yaw);
+ const walls=visibleRoomWalls(orbit.yaw);
  const objects=objectList(),heads=new Map();
  const preview=layout?.point&&{...layout.object,...layout.point};
  if(layout?.newItem&&layout.object&&layout.point)objects.push(layout.object);
@@ -1032,24 +1162,14 @@ function paint(t=now()){
  const movingModel=o=>o.id===carrying||o.id===preview?.id||preview&&parents.get(o.id)===preview.id||
    gesture?.id===o.id||playing?.fixture?.id===o.id&&actionTime[o.kind]||
    o.kind==='record'&&saved.record&&!reduceMotion||isBedding(o)&&(movingBed||o.kind==='blanket'&&(drape>0||makingBed));
- function stateFor(o){
-   const pressing=gesture?.id===o.id?Math.min(1,Math.max(0,(t-gesture.start)/(gesture.until-gesture.start))):null;
-   const uses=saved.houseUses?.[o.id]||0;
-   const progress=playing?.fixture?.id===o.id?routinePose.progress:pressing;
-   const change=useProgress(o.kind,playing?.key==='wash'&&playing.fixture.id===o.id?uses+1:uses,progress);
-   const opening=open=>pressing==null?Number(Boolean(open)):open?ease(pressing):1-ease(pressing);
-   return {drawer:opening(drawerOpen(o.id)),spin:saved.record?t*.001:0,
-     lit:(o.kind==='lamp'||o.kind==='placedLamp')&&lampIsOn(o),channel:saved.channel,painted:saved.draw,
-     kettleInHand:playing?.key==='kettle'&&playing.fixture.id===o.id,
-     stage:o.kind==='wardrobe'?opening(saved.cabinets?.[o.id]):change};
- }
+
  function model(o){
    if(hiddenModel(o))return;
    if(isBedding(o)&&bed){drawBedding(renderer,bed,o,o.kind==='blanket'&&saved.blanket,drape,!!saved.pillow,bedding||makingBed?rig:null);return;}
    if(o.kind==='computer'){drawComputer(renderer,o,false,false,0,null,'hardware');return;}
    if(o.kind==='floorDecor'){drawFloorDecor(renderer,o);return;}
    const fixture=o.id===carrying?{...o,z:(o.z||0)+.48}:o;
-   if(drawRoomModel(renderer,fixture,stateFor(o)))return;
+   if(drawRoomModel(renderer,fixture,furnitureState(o,t,playing)))return;
    for(const p of o.parts){
      renderer.box(o.id,{u:o.u+p.u,v:o.v+p.v,z:(fixture.z||0)+p.z},p.a,p.b,p.h,p.tint,p.mat);
    }
@@ -1057,7 +1177,7 @@ function paint(t=now()){
  const cached=objects.filter(o=>inMesh(o)&&!movingModel(o)&&!hiddenModel(o));
  const staticKey=[fixtureRevision,Number(!!saved.blanket),Number(!!saved.pillow),Math.round(drape),saved.channel||0,Number(Boolean(saved.draw)),
    ...cached.map(o=>{
-     const state=stateFor(o);
+     const state=furnitureState(o,t,playing);
      return o.id+'.'+(state.lit?1:0)+'.'+state.drawer+'.'+state.stage+'.'+Number(state.kettleInHand);
    })].join('/');
  renderer.scenery([{key:'shell',cacheKey:'shell/'+roomExtra+'/'+Number(walls.u)+Number(walls.v)},
@@ -1277,7 +1397,8 @@ function paint(t=now()){
  speechLayer.hidden=Boolean(sheet);
  const anchor=speechAnchors.get(EVA_ID);
  if(anchor)anchor.feetY=project(view,at).y*view.cssHeight/view.height;
- town.anchor(anchor,sheet);
+ const bounds=canvas.getBoundingClientRect();
+ town.anchor(anchor&&{x:anchor.x+bounds.left,y:anchor.y+bounds.top,feetY:anchor.feetY+bounds.top},sheet);
  let streamBounds;
  if(playing?.key==='computer'&&playing.dialogue&&!sheet&&!layout&&!town.composing){
    const xScale=view.cssWidth/view.width,yScale=view.cssHeight/view.height;
@@ -1331,7 +1452,7 @@ $('expand-stream').onclick=openBroadcast;
 const frameInterval=1000/30;
 let timer=0,nextMotionFrame=0;
 function queueFrame(){
- if(!active||document.hidden||nextFrame||!renderer)return;
+ if(!active||document.hidden||nextFrame||!renderer&&!pixels)return;
  clearTimeout(timer);timer=0;
  nextFrame=requestAnimationFrame(loop);
 }
@@ -1341,7 +1462,7 @@ function wake(){
 }
 function loop(t){
  nextFrame=0;
- if(!active||document.hidden||!renderer)return;
+ if(!active||document.hidden||!renderer&&!pixels)return;
  if(nextMotionFrame&&t+1<nextMotionFrame){
    timer=setTimeout(queueFrame,Math.max(1,nextMotionFrame-t-6));return;
  }
@@ -1406,11 +1527,12 @@ function loop(t){
  const responsive=!sheet&&(releaseMotion||settling||gesture||roomPulse||move.length||walkHold||flight);
  const performing=!sheet&&!layout&&roomActivity?.started;
  const watching=sheet==='stream-view';
- const paintScene=!watching&&(dirty||!sheet&&(Boolean(gesture)||ambientDue));
+ const pixelTick=pixelMode()&&!sheet&&!reduceMotion&&t>=nextAmbientFrame;
+ const paintScene=!watching&&(dirty||!sheet&&(Boolean(gesture)||ambientDue||pixelTick));
  if(paintScene){
    try{paint(t);}catch(error){useFallback(error);return;}
    dirty=false;
-   nextAmbientFrame=t+72;
+   nextAmbientFrame=t+(pixelMode()&&!responsive&&!performing?240:72);
  }
  if(!sheet)ambience(climate.weather,section,false,Boolean(saved.window));
  if(watching||responsive||performing&&!reduceMotion){
@@ -1474,8 +1596,9 @@ function useFallback(error){
  if(['home-menu','room','room-activities','decor','item','palette','furnishing','room-camera','stream-view'].includes(sheet))closeSheet();
  streamChat.hide();town.close();town.anchor(null,sheet);speechLayer.hidden=true;
  $('world-status').hidden=true;$('screen').dataset.graphics='fallback';
- $('fallback-chat').hidden=false;canvas.setAttribute('aria-hidden','true');
- updateFallbackClock();
+ $('fallback-chat').hidden=false;canvas.setAttribute('aria-hidden','true');roomShell.classList.remove('room-3d');
+ if(!pixels)pixels=makeFallbackRoom();
+ paintWindow.invalidate();dirty=true;wake();updateFallbackClock();
 }
 function restoreRoom(){
  restorePending=false;
@@ -1504,6 +1627,7 @@ function restoreFromMenu(){
 
 function openRoom(){
  const out=showSheet('room','Комната Евы');
+ out.append(label('Открыть комнату в 3D','Камера, мебель и расстановка','⌂',()=>switchRoomView(true)));
  out.append(label(autoFollow?'Расписание включено':'Включить расписание',
    'Ева сама занимается своими делами и ложится спать','◷',()=>{
    autoFollow=!autoFollow;localStorage.setItem('followSchedule',autoFollow?'yes':'no');
@@ -1555,7 +1679,7 @@ function openFurnishing(){
 function openCamera(){
  const out=showSheet('room-camera','Камера комнаты');
  out.append(node('p','Поверни комнату двумя пальцами или разведи их, чтобы приблизить.','sub'));
- const select=(yaw,zoom)=>{setRoomCamera({yaw,zoom},true);closeSheet();};
+ const select=(yaw,zoom)=>{switchRoomView(true);setRoomCamera({yaw,zoom},true);closeSheet();};
  out.append(label('Повернуть влево','45°','↶',()=>select(cameraPose.yaw-Math.PI/4,cameraPose.zoom)),
    label('Повернуть вправо','45°','↷',()=>select(cameraPose.yaw+Math.PI/4,cameraPose.zoom)),
    label('Приблизить','Текущий масштаб '+Math.round(cameraPose.zoom*100)+'%','＋',()=>select(cameraPose.yaw,cameraPose.zoom+.15)),
@@ -1576,15 +1700,19 @@ function openRoomActivities(program=Object.keys(roomActivities),title='Заня�
 }
 $('home-menu').onclick=()=>{
  const out=showSheet('home-menu','Дом Евы');
+ out.append(label('Комната на весь экран','Занятия, предметы и чат','□',()=>roomFocus(true)));
  if(renderer){
    out.append(label('Комната','Обстановка, занятия и распорядок','⌂',openRoom),
-     label('В комнате','Предметы и действия','◇',openRoomObjects));
+     label('В комнате','Предметы и действия','◇',openRoomObjects),
+     label('Переставить мебель','Выбери предмет прямо в комнате','✥',()=>beginLayout()));
  }else{
-   out.append(label('Восстановить 3D-комнату','Повторить запуск графики','↻',restoreFromMenu),
-     label('Чат с Евой','','◇',()=>{closeSheet();Desk.openRoomChat(false);}));
+   out.append(label('Восстановить 3D-комнату','Повторить запуск графики','↻',restoreFromMenu));
  }
  out.append(
+   label('Чат с Евой','','◇',()=>{closeSheet();Desk.openRoomChat(false);}),
    label('Диспетчер','Температура, память, приложения и службы','▤',window.openDeviceMonitor),
+   label('Погода за окном','','☁',openWeather),
+   label('Недельный лимит Codex','','◷',()=>$('wallet').click()),
    label('События','','◷',openTimeline),
    label('Карман','','＋',openInventory),
    label('Звук в комнате','','♫',window.openHomeSound));
@@ -1602,7 +1730,7 @@ function openRoomObjects(){
 $('weather').onclick=openWeather;
 function openWeather(){
  const out=showSheet('weather','Погода');
- out.append(node('div',$('weather').textContent,'weather-label'));
+ out.append(node('div',$('weather').dataset.reading,'weather-label'));
  out.append(label('Выбрать место для прогноза','Open-Meteo','☁',()=>Desk.chooseForecastLocation()));
  function choices(group,title,values){
    out.append(node('div',title,'weather-label'));
@@ -1716,10 +1844,10 @@ function openTimeline(){
  }
 }
 window.worldCheck=()=>{
- const close=view&&project(view,{u:1,v:1,z:1.62}).y-project(view,{u:1,v:1}).y;
- const far=view&&project(view,{u:-2,v:-1,z:1.62}).y-project(view,{u:-2,v:-1}).y;
+ const close=!pixelMode()&&view&&project(view,{u:1,v:1,z:1.62}).y-project(view,{u:1,v:1}).y;
+ const far=!pixelMode()&&view&&project(view,{u:-2,v:-1,z:1.62}).y-project(view,{u:-2,v:-1}).y;
  return {section,climate,lighting,motionFrames,paintCount,activeLights:Array.from(lamps).filter((strength,i)=>i%4===3&&strength>0).length,
-   cameraScale:roomView(roomExtra).scale*cameraPose.zoom,cameraYaw:cameraPose.yaw,cameraOffset:roomOffset,roomExpanded:!!roomExtra,
+   cameraScale:view?.scale,cameraYaw:(pixelMode()?desktopCameraPose:cameraPose).yaw,cameraOffset:roomOffset,roomExpanded:!!roomExtra,
    sound:audioState(),outdoors:false,character:renderer?.characterRevision??'',
    anchors:Object.fromEntries(speechAnchors),move:move.length,direction,
    activity:roomActivity?.key||null,activityPhase:roomActivity?.sample?.index??null,
@@ -1757,5 +1885,9 @@ if(!saved.roomStudioIntroduced){
  if(!saved.roomDecorIntroduced)furnishDefault(originalRoomDecor);
  if(untouched)furnishDefault(studioRoomDecor);
  saved.roomDecorIntroduced=saved.roomStudioIntroduced=true;
+}
+if(!saved.desktopRugIntroduced){
+ if(!Object.keys(saved.chairs??{}).length&&!Object.keys(saved.packed??{}).length)furnishDefault([[712,-1.47,-.42]]);
+ saved.desktopRugIntroduced=true;
 }
 last=now();pullClock();storage();restoreRoom();

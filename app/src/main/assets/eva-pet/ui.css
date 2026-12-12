@@ -1,13 +1,13 @@
 #eva-pet-controls { min-height:44px; }
     html.eva-pet-root { background:transparent!important; }
-    body.eva-pet-chat { width:var(--visible-width,100vw); height:var(--visible-height,100dvh); box-sizing:border-box; border-radius:24px; overflow:hidden; background:#18242e; }
+    body.eva-pet-chat { width:var(--visible-width,100vw); height:var(--visible-height,100dvh); box-sizing:border-box; border-radius:24px; overflow:hidden; background:#171528; }
     body.eva-pet-chat #avatar-stage, body.eva-pet-chat #header-toggle,
     body.eva-pet-chat #top-panel { display:none!important; }
     body.eva-pet-chat #eva-pet-header { display:flex; }
-    #eva-pet-header { display:none; flex-shrink:0; align-items:center; gap:8px; padding:4px 9px 4px 15px; min-height:48px; background:#1f3439; color:#dff6ec; border-bottom:1px solid #7bb2a44d; }
+    #eva-pet-header { display:none; flex-shrink:0; align-items:center; gap:8px; padding:4px 9px 4px 15px; min-height:48px; background:#2a2440; color:#dff6ec; border-bottom:1px solid #7bb2a44d; }
     #eva-pet-header strong { flex:1; font-size:15px; }
     #eva-pet-header button { display:grid;place-items:center;width:44px; height:44px; background:transparent; color:inherit; border-radius:9px; padding:0; font-size:20px; }
-    #eva-pet-header button:focus-visible { outline:2px solid #9edfc7; }
+    #eva-pet-header button:focus-visible { outline:2px solid #cebcff; }
     body.eva-pet-chat #messages { padding-top:8px; }
     body.eva-pet-chat #form { padding-bottom:8px; }
     body.eva-pet-chat #work-indicator { max-width:100%; }
@@ -15,14 +15,14 @@
     body.eva-pet-compose { background:transparent; border-radius:0; }
     body.eva-pet-compose #eva-pet-header { min-height:44px; padding-block:0; background:transparent; border:none; }
     body.eva-pet-compose #eva-pet-header strong { display:none; }
-    body.eva-pet-compose #eva-pet-header button:last-child { margin-left:auto; background:#253643ed; border-radius:50%; }
+    body.eva-pet-compose #eva-pet-header button:last-child { margin-left:auto; background:#392f56f7; border-radius:50%; }
     #eva-mini-listening { display:none; }
     body.eva-voice-session #eva-mini-listening {
       display:block; min-width:0; margin-right:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
       border-radius:20px; background:#fff5e4; color:#302a26; padding:7px 12px; font-size:13px;
     }
     body.eva-pet-compose-details #messages-viewport {
-      margin:4px 8px; border-radius:16px; background:#20313bed;
+      margin:4px 8px; border-radius:16px; background:#211c37f5;
     }
     body.eva-pet-compose #approval:not([hidden]) { min-height:44px; max-height:45%; overflow:auto; }
     body.eva-pet-compose .pet-composer-extra, body.eva-pet-compose :is(#voice-output,#messages .welcome),
@@ -32,22 +32,22 @@
     body.eva-pet-chat #form.eva-composer .attach { display:none; }
     body.eva-pet-chat #form.eva-composer:has(#mic.listening) #stop { display:none; }
 #eva-pet-work-cards {display:none;}
-body.eva-pet-chat #eva-pet-work-cards {display:block;flex:none;max-height:32%;overflow:auto;background:#24383d;color:#f3f8f7;}
-#eva-pet-work-cards article {padding:9px 14px;border-bottom:1px solid #537871;}
+body.eva-pet-chat #eva-pet-work-cards {display:block;flex:none;max-height:32%;overflow:auto;background:#2b2543;color:#f3f8f7;}
+#eva-pet-work-cards article {padding:9px 14px;border-bottom:1px solid #503e67;}
 #eva-pet-work-cards p {margin:4px 0;font-size:14px;}
 #eva-pet-work-cards button {margin:3px 8px 0 0;max-width:100%;overflow-wrap:anywhere;min-height:40px;}
-#eva-pet-header #eva-pet-games-launcher {width:auto;min-width:46px;min-height:44px;padding:0 8px;font-size:14px;font-weight:650;color:#aff1dc;}
+#eva-pet-header #eva-pet-games-launcher {width:auto;min-width:46px;min-height:44px;padding:0 8px;font-size:14px;font-weight:650;color:#ddcaff;}
 @media(max-width:350px){#eva-pet-header{gap:2px;padding-inline:7px;}}
 #eva-pet-games {box-sizing:border-box;width:100%;max-width:100%;height:100%;max-height:100%;margin:0;padding:0;border:0;border-radius:20px;background:#16252b;color:#f2f6f4;overflow:auto;font:15px/1.4 system-ui,sans-serif;}
 #eva-pet-games::backdrop {background:#16252b;}
-#eva-pet-games .game-bar {display:flex;align-items:center;gap:6px;justify-content:space-between;padding:6px 14px;border-bottom:1px solid #49615e;}
+#eva-pet-games .game-bar {display:flex;align-items:center;gap:6px;justify-content:space-between;padding:6px 14px;border-bottom:1px solid #56486f;}
 #eva-pet-games h2 {font-size:19px;margin:0;letter-spacing:-.02em;}
 #eva-pet-games h2:focus {outline:none;}
 #eva-pet-games button {min-height:44px;min-width:44px;color:inherit;font:inherit;touch-action:manipulation;cursor:pointer;}
 #eva-pet-games button:focus-visible {outline:3px solid #f6cc80;outline-offset:-3px;}
-#eva-pet-games .game-close,#eva-pet-games .game-actions button {padding:8px 12px;background:#2c4144;border-radius:11px;}
+#eva-pet-games .game-close,#eva-pet-games .game-actions button {padding:8px 12px;background:#3b315a;border-radius:11px;}
 #eva-pet-games .game-stage {display:grid;gap:12px;padding:14px;}
-#eva-pet-games .game-entry {width:100%;display:flex;align-items:center;gap:16px;padding:12px 14px;text-align:left;border:1px solid #557270;background:linear-gradient(120deg,#334e4e,#25383f);border-radius:16px;}
+#eva-pet-games .game-entry {width:100%;display:flex;align-items:center;gap:16px;padding:12px 14px;text-align:left;border:1px solid #514568;background:linear-gradient(120deg,#334e4e,#25383f);border-radius:16px;}
 #eva-pet-games .game-entry img {width:48px;height:52px;object-fit:contain;}
 #eva-pet-games .game-entry strong {display:block;font-size:17px;}
 #eva-pet-games small {font-size:13px;color:#d6e6df;margin-top:3px;}
@@ -65,7 +65,7 @@ body.eva-pet-chat #eva-pet-work-cards {display:block;flex:none;max-height:32%;ov
 @keyframes eva-serve {from{transform:translateX(-65px) rotate(-100deg) scale(.65);}to{transform:none;}}
 @media(prefers-reduced-motion:reduce){#eva-pet-games .volley-court.flying img {animation:none;}}
 #eva-pet-games .game-actions {display:flex;gap:10px;flex-wrap:wrap;}
-#eva-pet-games .game-actions .game-primary {background:#a8e5ce;color:#1d3833;font-weight:650;}
+#eva-pet-games .game-actions .game-primary {background:#c6acff;color:#211838;font-weight:650;}
 
 .eva-mini-presence { display:flex; width:24px; height:24px; flex:0 0 auto; gap:2px;
   align-items:center; justify-content:center; color:#a4dfce; border-radius:50%; background:#223e43; }
@@ -93,17 +93,17 @@ body.eva-pet-chat #eva-pet-work-cards {display:block;flex:none;max-height:32%;ov
 
 #eva-screen-actions{display:none}
 body.eva-pet-compose:not(.eva-voice-session) #eva-screen-actions{display:flex;flex:none;gap:6px;overflow-x:auto;padding:2px 6px;scrollbar-width:none}
-#eva-screen-actions button{flex:none;padding:4px 10px;min-height:38px;border:1px solid #53656c;border-radius:16px;background:#23333d;color:#fff;font-size:13px}
-#eva-screen-actions button[aria-pressed=true]{background:#325951}
+#eva-screen-actions button{flex:none;padding:4px 10px;min-height:38px;border:1px solid #564b71;border-radius:16px;background:#302845;color:#fff;font-size:13px}
+#eva-screen-actions button[aria-pressed=true]{background:#503f78}
 #eva-screen-actions button[hidden]{display:none}
 
 #eva-quick-menu,#eva-insert-reply{display:none!important}
 body.eva-pet-compose:not(.eva-voice-session){
-  background:#19222c;border:1px solid #536571;border-radius:20px;
+  background:#19162b;border:1px solid #5b507d;border-radius:20px;
   height:100%;height:100dvh;color:#f0f3f5;
 }
 body.eva-pet-compose:not(.eva-voice-session) #eva-pet-header{
-  gap:4px;padding:2px 8px;min-height:44px;background:#23313b;border-bottom:1px solid #43505c;
+  gap:4px;padding:2px 8px;min-height:44px;background:#29233e;border-bottom:1px solid #443956;
 }
 body.eva-pet-compose:not(.eva-voice-session) #eva-pet-header strong{display:block;flex:0 1 auto}
 body.eva-pet-compose:not(.eva-voice-session) #eva-quick-menu,
@@ -119,7 +119,7 @@ body.eva-pet-compose:not(.eva-voice-session) #eva-screen-actions:not([hidden]){
 }
 #eva-screen-actions[hidden]{display:none!important}
 body.eva-pet-compose:not(.eva-voice-session) #messages-viewport{
-  margin:0;padding:0;flex:1 1 0;min-height:0;border-radius:0;background:#19222c;mask-image:none!important;
+  margin:0;padding:0;flex:1 1 0;min-height:0;border-radius:0;background:#19162b;mask-image:none!important;
 }
 body.eva-pet-compose:not(.eva-voice-session) #messages{padding:10px 12px;scroll-behavior:auto}
 body.eva-pet-compose:not(.eva-voice-session) #messages::before{display:none}
@@ -139,5 +139,47 @@ body.eva-pet-compose:not(.eva-voice-session) #eva-screen-actions #eva-pet-work-c
   width:44px;height:44px;border:0;border-radius:12px;background:#1c2630;
   color:#e9edf1;font-size:23px;line-height:1;
 }
-body:not(.eva-pet-chat) #work-indicator { max-width:min(48vw,calc(100vw - 206px)); }
+
 body.eva-pet-chat #eva-minimize-chat { display:none; }
+/* Avoid floating full-screen controls over the compact window. */
+body.eva-pet-chat:not(.eva-pet-compose) #eva-pet-header{
+ gap:2px;box-sizing:border-box;padding:4px 7px;min-height:53px;color:#f4edff;border-bottom-color:#493958;
+}
+#eva-pet-header .eva-mini-presence{color:#d9c6ff;background:#493a67}
+body.eva-pet-chat:not(.eva-pet-compose) #eva-pet-header strong{padding-left:4px}
+body.eva-pet-chat:not(.eva-pet-compose) #eva-pet-header button{
+ flex:none;display:grid;place-items:center;position:static;inset:auto;transform:none;
+ min-width:0;width:44px;height:44px;min-height:0;margin:0;padding:0;
+ background:none;color:#ece3ff;border:0;border-radius:13px;
+}
+body.eva-pet-chat:not(.eva-pet-compose) #eva-pet-header #eva-pet-games-launcher{width:44px;min-width:0;padding:0}
+body.eva-pet-chat:not(.eva-pet-compose) #eva-pet-header #eva-pet-games-launcher span{display:none}
+body.eva-pet-chat:not(.eva-pet-compose) #eva-pet-header #voice-output[aria-pressed=true],
+body.eva-pet-chat:not(.eva-pet-compose) #eva-pet-header button:last-child{background:#ffffff0b}
+body.eva-pet-chat:not(.eva-voice-session) #work-indicator{
+ position:relative;inset:auto;left:auto;top:auto;transform:none;align-self:stretch;
+ flex:none;min-width:0;width:100%;max-width:100%;min-height:26px;margin:0;
+ padding:3px 22px 3px 13px;text-align:left;background:#211e33;color:#d0c4eb;border:0;border-radius:0;
+}
+body.eva-pet-chat #form.eva-composer{
+ border:1px solid #d5bdff40;border-radius:19px;background:linear-gradient(132deg,#302948,#241f37);
+ padding:4px;box-shadow:none;
+}
+body.eva-pet-chat #form.eva-composer :is(button,#mic){border-radius:14px;color:#dfd3f7}
+body.eva-pet-chat #form.eva-composer #send{background:#c9afff;color:#221a3c;--icon-accent:currentColor}
+body.eva-pet-chat #form.eva-composer #mic.listening{color:#fff3fa;background:#783b5b}
+body.eva-pet-chat #messages .user{color:#f6eeff;background:#60479d;border-color:#e3c9ff1a}
+body.eva-pet-chat:not(.eva-pet-compose) #messages .agent{color:#f7f1ff;background:#302a49;border-color:#e3c9ff1a}
+body.eva-pet-chat #messages-viewport #messages:before{display:none}
+body.eva-pet-chat #messages-viewport{mask-image:none}
+body.eva-pet-compose:not(.eva-voice-session) #eva-pet-header{color:#f1e7ff}
+body.eva-pet-compose:not(.eva-voice-session) #eva-quick-menu{color:#e5d6ff}
+body.eva-voice-session #eva-mini-listening{background:#342c50;color:#f5edff}
+body.eva-voice-session #eva-mini-listening:empty{display:none}
+body.eva-pet-chat #latest-message{width:36px;height:36px;border-radius:13px;right:9px}
+body.eva-pet-chat:not(.eva-pet-compose) #messages{margin-top:auto}
+body.eva-pet-chat:not(.eva-pet-compose) #messages .message:first-child{margin-top:auto}
+@media(max-width:305px){
+ body.eva-pet-chat:not(.eva-pet-compose) #eva-pet-header .eva-mini-presence{display:none}
+ body.eva-pet-chat:not(.eva-pet-compose) #eva-pet-header button{width:40px}
+}

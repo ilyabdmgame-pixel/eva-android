@@ -2,11 +2,12 @@ import {roundRoute} from './district.mjs';
 import {inRoom} from './room.mjs';
 
 const actorClearance=.17;
+const strideClearance=.32;
 const distance=(a,b)=>Math.hypot(a.u-b.u,a.v-b.v);
 const inside=(p,r)=>p.u>=r.left&&p.u<=r.right&&p.v>=r.top&&p.v<=r.bottom;
 
 function footprint(o,gap){
- const parts=o.art?[]:o.parts??[];
+ const parts=o.parts??[];
  const solid=parts.filter(p=>p.z<1.55&&p.z+p.h>.025);
  return {
   left:o.u+Math.min(0,...solid.map(p=>p.u))-gap,
@@ -31,14 +32,14 @@ function intersects(a,b,r){
 export function roomWalk(fixtures,extension=0,carried=null,clearance=actorClearance){
  const walls=fixtures.filter(o=>o.id!==carried&&o.solid!==false&&(o.z??0)<1.55)
    .map(o=>({id:o.id,...footprint(o,clearance)}));
- const onFloor=p=>inRoom(p.u,p.v,actorClearance,extension);
+ const onFloor=p=>inRoom(p.u,p.v,clearance,extension);
  const blocked=(p,ignore)=>!onFloor(p)||walls.some(r=>r.id!==ignore&&inside(p,r));
  const clear=(a,b,ignore)=>onFloor(a)&&onFloor(b)&&!walls.some(r=>r.id!==ignore&&intersects(a,b,r));
  const padding=.014;
  const corners=walls.flatMap(r=>[r.left-padding,r.right+padding].flatMap(u=>
    [r.top-padding,r.bottom+padding].map(v=>({u,v})))).filter(p=>!blocked(p));
 
- function path(from,goal,exact=false){
+ function shortest(from,goal,exact=false){
    if(blocked(from))return [];
    if(clear(from,goal))return distance(from,goal)<.001?[]:[goal];
 
@@ -81,7 +82,24 @@ export function roomWalk(fixtures,extension=0,carried=null,clearance=actorCleara
    return options.sort((a,b)=>distance(a,point)-distance(b,point))[0]??fallback;
  }
 
- return {blocked,clear,path,recover};
+ // Prefer enough space for the full walking stride. At the edge of a seat or a
+ // narrow aisle, join the wide route using individually swept contact segments.
+ const wide=clearance<strideClearance?roomWalk(fixtures,extension,carried,strideClearance):null;
+ function path(from,goal,exact=false){
+   if(wide&&!blocked(from)&&!blocked(goal)){
+     const start=wide.recover(from,from),end=wide.recover(goal,goal);
+     if(!wide.blocked(start)&&!wide.blocked(end)&&clear(from,start)&&clear(end,goal)){
+       const route=wide.path(start,end,true);
+       if(route.length||distance(start,end)<.001){
+         if(distance(start,from)>.001)route.unshift(start);
+         if(distance(end,goal)>.001)route.push(goal);
+         return route;
+       }
+     }
+   }
+   return shortest(from,goal,exact);
+ }
+ return {blocked,clear,path,recover,clearance,closeToFurniture:p=>Boolean(wide&&wide.blocked(p))};
 }
 
 function nearestEdges(p,r,padding){

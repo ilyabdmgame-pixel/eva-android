@@ -27,9 +27,9 @@ export function hitsFixture(point,radius,o){
   const ground=surfaceAt(o.u,o.v);
   return point.z+radius>ground+(o.z||0)&&point.z-radius<ground+fixtureTop(o);
 }
-export function approach(o,actor,blocked){
+export function approach(o,actor,blocked,gap=o.kind==='npc'?.47:.28){
   if(o.approach&&!blocked(...o.approach))return o.approach;
-  const midU=o.u+o.w*.5,midV=o.v+o.d*.5,gap=o.kind==='npc'?.47:.28;
+  const midU=o.u+o.w*.5,midV=o.v+o.d*.5;
   const front=seatFront(o,gap);
   if((['chair','easel','sink','shelf','fridge','basin','stove'].includes(o.kind)||o.back)&&!blocked(...front))return front;
   if(o.kind==='fridge'){

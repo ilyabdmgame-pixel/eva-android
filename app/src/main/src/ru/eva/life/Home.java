@@ -54,6 +54,13 @@ public final class Home extends Activity {
         SystemSettings.open(activity,new Intent(Settings.ACTION_HOME_SETTINGS),
             new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),new Intent(Settings.ACTION_SETTINGS));
     }
+    public static void openWorkspace(Activity activity){
+        if(!enabled(activity))return;
+        try{activity.startActivity(homeIntent().setClass(activity,Home.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}
+        catch(ActivityNotFoundException error){
+            Toast.makeText(activity,"Дом Евы недоступен",Toast.LENGTH_SHORT).show();
+        }
+    }
     public static void openDefaultHome(Activity activity){
         if(!isDefaultHome(activity)){chooseDefaultHome(activity);return;}
         try{activity.startActivity(homeIntent().setClass(activity,Home.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}
@@ -75,6 +82,7 @@ public final class Home extends Activity {
     private final Map<String,ResolveInfo> entries=new HashMap<>();
     private String catalog="[]";
     private WebView web;
+    private HomeTerminal terminal;
     private FrameLayout scene;
     private CharacterModels character;
     private android.widget.LinearLayout recovery;
@@ -175,7 +183,78 @@ public final class Home extends Activity {
     private void showBattery(){
         if(web!=null)web.evaluateJavascript("window.setHomeBattery?.("+batteryLevel+","+batteryCharging+")",null);
     }
+    private void immersive() {
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN |
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+    }
+    private void updateSafeArea(View view, android.view.WindowInsets insets) {
+        if (web == null || insets == null) return;
+        int top=0, left=0, right=0, bottom=0;
+        if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
+            android.view.DisplayCutout c=insets.getDisplayCutout();
+            top=c.getSafeInsetTop(); left=c.getSafeInsetLeft();
+            right=c.getSafeInsetRight(); bottom=c.getSafeInsetBottom();
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            for (int position=0; position<4; position++) {
+                android.view.RoundedCorner corner=insets.getRoundedCorner(position);
+                if (corner == null) continue;
+                // At this distance from both edges, a rectangle clears the corner arc.
+                int inset=(int)Math.ceil(corner.getRadius()*(1-Math.sqrt(.5)));
+                if (position<2) top=Math.max(top,inset);
+                else bottom=Math.max(bottom,inset);
+                if (position==0 || position==3) left=Math.max(left,inset);
+                else right=Math.max(right,inset);
+            }
+        }
+        if(Build.VERSION.SDK_INT>=30)
+            bottom=Math.max(bottom,insets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom);
+        float density=view.getResources().getDisplayMetrics().density;
+        int[] values={top,right,bottom,left};
+        String[] edges={"top","right","bottom","left"};
+        StringBuilder js=new StringBuilder("document.documentElement.style.removeProperty('--top-left-track');"
+            + "document.documentElement.style.removeProperty('--camera-track');");
+        if (Build.VERSION.SDK_INT >= 30) {
+            boolean keyboard=insets.isVisible(android.view.WindowInsets.Type.ime());
+            js.append("document.documentElement.dataset.ime='").append(keyboard?"open":"closed").append("';");
+            if (keyboard) {
+                int windowHeight=getWindowManager().getCurrentWindowMetrics().getBounds().height();
+                int keyboardInset=insets.getInsets(android.view.WindowInsets.Type.ime()).bottom;
+                js.append("document.documentElement.style.setProperty('--ime-viewport','")
+                  .append((int)Math.floor((windowHeight-keyboardInset)/density)).append("px');");
+            } else js.append("document.documentElement.style.removeProperty('--ime-viewport');");
+        }
+        int headerInset=0;
+        if (Build.VERSION.SDK_INT>=28 && insets.getDisplayCutout()!=null) {
+            for(android.graphics.Rect hole:insets.getDisplayCutout().getBoundingRects()){
+                if(hole.top>0 || hole.bottom<=0)continue;
+                if(hole.left>view.getWidth()/4 && hole.right<view.getWidth()*3/4){
+                    js.append("document.documentElement.style.setProperty('--top-left-track','")
+                      .append(Math.floor(hole.left/density)-4).append("px');")
+                      .append("document.documentElement.style.setProperty('--camera-track','")
+                      .append(Math.ceil(hole.width()/density)+8).append("px');");
+                } else headerInset=Math.max(headerInset,hole.bottom);
+            }
+        }
+        js.append("document.documentElement.style.setProperty('--header-inset','")
+            .append((int)Math.ceil(headerInset/density)).append("px');");
+        for(int i=0;i<edges.length;i++) js.append("document.documentElement.style.setProperty('--device-")
+            .append(edges[i]).append("','").append((int)Math.ceil(values[i]/density)).append("px');");
+        web.evaluateJavascript(js.toString(),null);
+    }
     public final class Bridge{
+        @JavascriptInterface public void terminalStart(){if(homeActive && terminal!=null)terminal.start();}
+        @JavascriptInterface public void terminalWrite(String text){if(homeActive && terminal!=null)terminal.write(text);}
+        @JavascriptInterface public void terminalResize(int cols,int rows){if(terminal!=null)terminal.resize(cols,rows);}
+        @JavascriptInterface public String terminalRead(){return homeActive && terminal!=null?terminal.read():"";}
+        @JavascriptInterface public void quickApp(String slot){
+            Intent intent;
+            if("phone".equals(slot))intent=new Intent(Intent.ACTION_DIAL);
+            else if("sms".equals(slot))intent=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING);
+            else if("camera".equals(slot))intent=new Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA);
+            else return;
+            launch(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        }
         @JavascriptInterface public String characterModel(){return character.revision();}
         @JavascriptInterface public String presenceProfile(){return EvaPresence.webProfile(Home.this);}
         @JavascriptInterface public void deviceSnapshot(String tab,long request){
@@ -208,6 +287,12 @@ public final class Home extends Activity {
         @JavascriptInterface public void town(String raw){runOnUiThread(()->chat.request(raw));}
         @JavascriptInterface public String resumeChatLabel(){
             return getSharedPreferences("eva-resume",0).getString("label","");
+        }
+        @JavascriptInterface public void openEvaPanel(String key){
+            if(ru.eva.envtest.EvaDestinations.allowed(key))launch(ru.eva.envtest.EvaDestinations.chat(Home.this,key));
+        }
+        @JavascriptInterface public void openAlarms(){
+            launch(new Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS));
         }
         @JavascriptInterface public void resumeLastChat(){launch(chatIntent());}
         @JavascriptInterface public void openRoomChat(boolean indicator){
@@ -291,7 +376,12 @@ public final class Home extends Activity {
                 :WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             getWindow().setAttributes(params);
         }
+        immersive();
+        terminal=new HomeTerminal(getApplicationContext());
         scene=new FrameLayout(this);setContentView(scene);
+        scene.setOnApplyWindowInsetsListener((v,insets)->{
+            updateSafeArea(v,insets);return v.onApplyWindowInsets(insets);
+        });
         character=new CharacterModels(getFilesDir(),"room",worker,revision->{
             if(web!=null)web.evaluateJavascript("window.setRoomCharacter && window.setRoomCharacter("+JSONObject.quote(revision)+")",null);
         });
@@ -302,13 +392,14 @@ public final class Home extends Activity {
         if(recovery!=null){scene.removeView(recovery);recovery=null;}
         try{web=new WebView(this);}catch(RuntimeException unavailable){showRecovery();return;}
         if((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE)!=0)WebView.setWebContentsDebuggingEnabled(true);
-        web.setBackgroundColor(0xff293335);scene.addView(web,new FrameLayout.LayoutParams(-1,-1));
+        web.setBackgroundColor(0xff151326);scene.addView(web,new FrameLayout.LayoutParams(-1,-1));
         WebSettings w=web.getSettings();w.setJavaScriptEnabled(true);w.setDomStorageEnabled(true);w.setAllowFileAccess(false);w.setAllowContentAccess(false);w.setBlockNetworkLoads(true);
         web.setWebViewClient(new WebViewClient(){
             public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){return serve(r.getUrl());}
             public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
             @Override public void onPageFinished(WebView v,String url){
                 if(v!=web)return;
+                updateSafeArea(scene,scene.getRootWindowInsets());
                 v.evaluateJavascript("typeof window.closeSheet==='function' && typeof window.setHomeActive==='function'",usable->{
                     if(v!=web)return;
                     if(!"true".equals(usable)){discardRoomView();showRecovery();return;}
@@ -336,7 +427,7 @@ public final class Home extends Activity {
     private void showRecovery(){
         if(recovery!=null)return;
         recovery=new android.widget.LinearLayout(this);recovery.setOrientation(android.widget.LinearLayout.VERTICAL);
-        recovery.setGravity(android.view.Gravity.CENTER);recovery.setBackgroundColor(0xff273337);
+        recovery.setGravity(android.view.Gravity.CENTER);recovery.setBackgroundColor(0xff1d192e);
         android.widget.TextView status=new android.widget.TextView(this);status.setText("Комната не загрузилась");
         status.setTextColor(0xffe5f1ed);recovery.addView(status);
         recoveryButton("Восстановить комнату",this::createRoomView);
@@ -382,7 +473,9 @@ public final class Home extends Activity {
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
         if(web==null)return;
-        if(!focused){
+        if(focused&&homeActive){
+            immersive();
+        }else if(!focused){
             web.evaluateJavascript("window.cancelHomeInput?.()",null);
         }
     }
@@ -391,6 +484,6 @@ public final class Home extends Activity {
         if(web!=null){web.evaluateJavascript("window.setHomeActive?.(false)",null);web.onPause();}
         super.onPause();
     }
-    public void onBackPressed(){if(web!=null)web.evaluateJavascript("window.backLayout?.() || window.closeTown?.() || window.closeSheet?.()",null);}
-    protected void onDestroy(){chat.destroy();character.stop();worker.shutdownNow();discardRoomView();super.onDestroy();}
+    public void onBackPressed(){if(web!=null)web.evaluateJavascript("window.closeDesktopTerminal?.() || window.backLayout?.() || window.closeTown?.() || window.closeSheet?.() || window.exitRoomFocus?.()",null);}
+    protected void onDestroy(){if(terminal!=null)terminal.close();chat.destroy();character.stop();worker.shutdownNow();discardRoomView();super.onDestroy();}
 }

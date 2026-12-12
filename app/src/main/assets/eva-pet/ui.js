@@ -85,7 +85,14 @@
     if(tools.hidden)return false;
     setTools(false);quickMenu.focus();return true;
   };
+  const narration=document.getElementById('voice-output');
+  const narrationAnchor=document.createComment('Full chat narration');
+  narration?.after(narrationAnchor);
   window.evaPetComposer = (active, themed) => {
+    if(narration){
+      if(themed&&!active)header.insertBefore(narration,closeButton);
+      else if(narration.parentNode===header)narrationAnchor.before(narration);
+    }
     composer?.classList.toggle('eva-composer', themed);
     expand.hidden = !themed;
     window.updateComposerActions?.();

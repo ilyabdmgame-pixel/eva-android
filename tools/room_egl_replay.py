@@ -155,7 +155,7 @@ class Replay:
             spot, transpose, values = args
             data = (Float * len(values))(*values)
             self.gl(op, None, Int, Int, c.c_ubyte, c.POINTER(Float))(spot, len(values) // 16, transpose, data)
-        elif op in ('uniform3fv', 'uniform4fv'):
+        elif op in ('uniform2fv', 'uniform3fv', 'uniform4fv'):
             spot, values = args
             data = (Float * len(values))(*values)
             self.gl(op, None, Int, Int, c.POINTER(Float))(spot, len(values) // int(op[7]), data)

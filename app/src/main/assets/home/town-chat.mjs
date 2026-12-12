@@ -14,7 +14,7 @@ export function townChat({note,quip,world,apply,usage,stream}){
  function anchor(point,sheet){
   head=point;covered=!!sheet;
   const visible=active&&point&&!covered;
-  mark.hidden=!visible||!labels[status];form.hidden=!visible||!open;
+  mark.hidden=!visible||!labels[status];form.hidden=!active||covered;
   bubble.hidden=!visible||!page||spoken;
   choices.hidden=!visible||!choicePoll||!!pending;
   if(!visible||mark.hidden&&form.hidden&&bubble.hidden&&choices.hidden)return;
@@ -31,13 +31,8 @@ export function townChat({note,quip,world,apply,usage,stream}){
   place(mark,point.x,point.y-mark.offsetHeight-4);
   place(bubble,point.x,point.y-bubble.offsetHeight-(mark.hidden?12:33));
   place(choices,point.x,point.y-choices.offsetHeight-(mark.hidden?12:33));
-  const below=(point.feetY??point.y+76)+10;
-  const above=point.y-form.offsetHeight-(bubble.hidden?36:bubble.offsetHeight+40);
-  if(!form.hidden){
-   position=position??{x:point.x,y:below+form.offsetHeight<=top+h-8?below:above,height:h};
-   const keyboard=document.activeElement===input&&h<position.height-76;
-   place(form,position.x,keyboard?top+h-form.offsetHeight-8:position.y);
-  }
+  /* The desktop composer stays in the bottom grid row, including during dictation. */
+
  }
  const layout=()=>anchor(head,covered);
  function close(){if(!open)return false;open=false;position=null;input.blur();layout();return true;}
@@ -155,6 +150,7 @@ export function townChat({note,quip,world,apply,usage,stream}){
   if(message.length+context.length<=8000){sessionStorage.setItem('townActionToken',token);post('send',{id:pending,text:message+context});}
   else{sessionStorage.removeItem('townActionToken');post('send',{id:pending,text:message});}
  };
+ input.addEventListener('focus',()=>{if(!open){open=true;post('state',{activate:true});}});
  input.oninput=draft;
  mic.onclick=()=>window.Desk?.townMic?.();
  function openChat(indicator){close();window.Desk?.openRoomChat?.(indicator);}
@@ -168,6 +164,7 @@ export function townChat({note,quip,world,apply,usage,stream}){
  window.closeTown=close;window.townEvent=update;
  window.visualViewport?.addEventListener('resize',layout);
  window.visualViewport?.addEventListener('scroll',layout);
+ form.hidden=document.hidden;
  controls();
  let pollTimer=0;
  function poll(){
