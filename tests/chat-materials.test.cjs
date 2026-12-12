@@ -31,3 +31,22 @@ test('share inbox preserves an existing draft and never submits it',()=>{
  assert.equal(env.draft('Не тот чат'),false);
  assert.equal(input.value,'Уже написано\nИз браузера');
 });
+
+test('chat photos preserve parentheses and resolve angle-bracket or encoded links',()=>{
+ const env={};
+ vm.runInNewContext(source.slice(source.indexOf('function imagePathAllowed('),source.indexOf('function appendInline('))+
+   source.slice(source.indexOf('function* chatPictures('),source.indexOf('function pictureButton(')),env);
+ const text='[Документ](/sdcard/Documents/Codex/файл.pdf) и [Фото](</sdcard/Documents/Codex/тест (2).jpg>) и ![Ещё](sandbox:/sdcard/Documents/Codex/мой%20кадр.png)';
+ assert.deepEqual([...env.chatPictures(text)].map(file=>file.path),
+   ['/sdcard/Documents/Codex/тест (2).jpg','/sdcard/Documents/Codex/мой кадр.png']);
+ assert.equal([...env.chatPictures('[Лишнее](/sdcard/Documents/Codex/../другое.jpg)')].length,0);
+});
+
+test('history shows one photo for a path and its matching localImage',()=>{
+ const env={};
+ vm.runInNewContext(source.slice(source.indexOf('function imagePathAllowed('),source.indexOf('function appendInline('))+
+   source.slice(source.indexOf('function userHistoryText('),source.indexOf('function history(')),env);
+ const path='/sdcard/Documents/Codex/город (1).png';
+ const content=[{type:'text',text:'Где это?\n\nФайлы на телефоне:\n'+path},{type:'localImage',path}];
+ assert.equal(env.userHistoryText(content),'Где это?\n![Фото]('+path+')');
+});

@@ -187,6 +187,37 @@ async function verifyRoomTouches(page){
   console.log('Physical two-finger orbit and zoom cross ±π, persist across reload; lift, dock and one-finger floor routing passed.');
 }
 
+async function verifyChatPhotos(page) {
+  // Use the fixture already served by the isolated chat server.
+  const path='/root/.codex/generated_images/eva-builtin-20261116/emotions/01-warm-full.webp';
+  await page.evaluate(`clear(); showAvatar(false);
+    message('Фото в чате', 'user');
+    message('[Портрет](<${path}>)','agent');`);
+  await page.until("document.querySelector('.chat-image')?.naturalWidth > 0",'Photo failed to load');
+  const before=await page.evaluate('location.href');
+  await page.press("document.querySelector('.chat-image')",'Open photo in chat');
+  await page.until("document.querySelector('#photo-viewer[open] img')?.naturalWidth > 0",'Missing photo overlay');
+  assert.equal(await page.evaluate('location.href'),before);
+  await page.press("document.querySelector('#photo-viewer [aria-label=Увеличить]')",'Zoom photo');
+  assert.equal(await page.evaluate("document.querySelector('.photo-tools button:nth-child(2)').textContent"),'150%');
+  assert(await page.evaluate('window.evaChatBack()'));
+  await page.until("!document.querySelector('#photo-viewer') && document.querySelectorAll('.message').length===2",'Lost chat on Back');
+  await page.evaluate(`$('input').value='Проверь фото';$('input').dispatchEvent(new Event('input'));setBusy(true)`);
+  for(const [width,height] of [[320,270],[360,740],[840,390],[768,1024]]){
+    await page.rpc('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:true});
+    await page.until(`innerWidth===${width} && Math.abs(document.body.clientWidth-innerWidth)<2`,'Viewport did not resize');
+    const fits=await page.evaluate(`(()=>{
+      const rect=id=>document.getElementById(id).getBoundingClientRect();
+      return document.documentElement.scrollWidth<=innerWidth+1 &&
+        rect('form').bottom<=innerHeight+1 && rect('input').width>=80 &&
+        rect('messages-viewport').height>48 && rect('send').right<=innerWidth &&
+        rect('header-toggle').right<=rect('work-indicator').left;
+    })()`);
+    assert(fits,'Chat controls overflow at '+width+'x'+height);
+  }
+  console.log('Photo zoom, Android back and compact chat layouts passed.');
+}
+
 let browser,homeSite,chatSite;
 try{
   await mkdir(output,{recursive:true});
@@ -314,6 +345,7 @@ try{
     await portrait.until("!document.querySelector('.avatar-idle-body,.avatar-full-gesture') && !document.querySelector('#avatar-stage').dataset.idleBeat",'Reduced motion did not release the automatic animations');
     await portrait.rpc('Emulation.setEmulatedMedia',{features:[]});
     await portrait.until("!!document.querySelector('.avatar-body-live .avatar-idle-body')?.naturalWidth",'Restoring motion did not restart the portrait');
+    await verifyChatPhotos(portrait);
     assert.deepEqual(portrait.errors,[]);
     console.log('Chat rendering, layout and portrait fade passed.');
   }finally{await portrait.close();}

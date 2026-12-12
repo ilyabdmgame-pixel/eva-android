@@ -651,7 +651,7 @@ public final class MainActivity extends Activity implements CodexService.Listene
   @Override public void onBackPressed(){
     if(pageReady&&web!=null){
       WebView current=web;
-      current.evaluateJavascript("window.evaDismissQuickActions?.() === true || window.evaCloseMaterials?.() === true",handled->{
+      current.evaluateJavascript("window.evaDismissQuickActions?.() === true || window.evaChatBack?.() === true",handled->{
         if(current==web&&!"true".equals(handled))continueBack();
       });
     }else continueBack();
