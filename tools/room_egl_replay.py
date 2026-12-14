@@ -56,10 +56,10 @@ def surface(width, height):
 
 
 SIGNATURES = {
-    'attachShader': 'II', 'compileShader': 'I', 'linkProgram': 'I', 'useProgram': 'I',
+    'activeTexture': 'I', 'attachShader': 'II', 'compileShader': 'I', 'linkProgram': 'I', 'useProgram': 'I',
     'bindBuffer': 'II', 'bindVertexArray': 'I', 'bindFramebuffer': 'II', 'bindRenderbuffer': 'II', 'bindTexture': 'II',
     'texParameteri': 'III', 'texParameterf': 'IIf', 'texStorage2D': 'IIIII', 'framebufferTexture2D': 'IIIII',
-    'renderbufferStorage': 'IIII', 'framebufferRenderbuffer': 'IIII', 'viewport': 'IIII',
+    'copyTexSubImage2D': 'IIIIIIII', 'renderbufferStorage': 'IIII', 'framebufferRenderbuffer': 'IIII', 'viewport': 'IIII',
     'clearColor': 'ffff', 'clear': 'I', 'depthMask': 'b', 'drawArrays': 'III', 'drawElements': 'IIIP',
     'enableVertexAttribArray': 'I', 'vertexAttribPointer': 'IIIbIP', 'enable': 'I', 'disable': 'I',
     'blendFunc': 'II', 'stencilFunc': 'III', 'stencilOp': 'III', 'uniform1f': 'If',

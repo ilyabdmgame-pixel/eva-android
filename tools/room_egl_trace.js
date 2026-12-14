@@ -34,7 +34,7 @@
 
   // State establishing geometry and textures is retained between snapshots. Per-frame
   // uniforms and streaming vertex buffers are retained only when a frame is requested.
-  const resource = /^(?:delete|tex|generateMipmap|bind|framebuffer|renderbuffer|(?:en|dis)able|vertexAttrib|shaderSource|compileShader|attachShader|linkProgram|useProgram)/;
+  const resource = /^(?:delete|tex|generateMipmap|activeTexture|bind|framebuffer|renderbuffer|(?:en|dis)able|vertexAttrib|shaderSource|compileShader|attachShader|linkProgram|useProgram)/;
   const gl = new Proxy({}, {
     get(target, key) {
       if (/^[_A-Z0-9]+$/.test(key)) return constants[key]?.value;

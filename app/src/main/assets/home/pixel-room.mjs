@@ -1,3 +1,4 @@
+import {inkSprite,rimSide} from './eva-outline.mjs';
 import {windowSun} from './weather.mjs';
 import {clips} from './desktop-clips.mjs';
 import {camera,project,worldAtHeight} from './camera.mjs';
@@ -47,11 +48,11 @@ export function pixelRoom(canvas,room,edge,repaint,onAction,onArrange){
  const layer=document.createElement('canvas');layer.width=width;layer.height=height;
  const paper=layer.getContext('2d'),pose=document.createElement('canvas');pose.width=56;pose.height=48;
  const ink=pose.getContext('2d',{willReadFrequently:true});
- const ids=new Uint16Array(width*height),actorPixels=new Uint8Array(56*48),poseFrames=new Map();
+ const ids=new Uint16Array(width*height),poseFrames=new Map();
  let cuts=null,view=null,texture=null,lastKey='',crop=null,anchors=new Map(),press=null;
  function load(path){const img=new Image();img.onload=()=>{lastKey='';repaint();};img.src=path;return img;}
  const floor=load('art/desktop-floor.png'),eva=load('art/desktop-eva.png'),sleeper=load('art/desktop-sleep.png');
- const restingMask=new Uint8Array(width*height);
+ const actorDepth=new Float32Array(width*height).fill(-Infinity);
  let sleepingAnchor=null,sleepTexture=null,glassMask=null,sky=null;
  warmCatalogTexture()?.then(atlas=>{texture=atlas;lastKey='';repaint();});
  const point=(u,v,z=0)=>project(view,{u,v,z});
@@ -137,7 +138,7 @@ export function pixelRoom(canvas,room,edge,repaint,onAction,onArrange){
   }
   return poseFrames.get(key);
  }
- function drawInBed(bed,pillow,index,recline){
+ function drawInBed(bed,pillow,index,recline,day,side){
   if(!sleeper.naturalWidth)return false;
   if(!sleepTexture){
    const tile=document.createElement('canvas');tile.width=sleeper.width;tile.height=sleeper.height;
@@ -146,8 +147,9 @@ export function pixelRoom(canvas,room,edge,repaint,onAction,onArrange){
   const {frame,x,y,w,length,z}=mattressPose(bed,pillow);
   const reach=length*(.70+.30*recline),origin=y+(length-reach)*.65;
   const vertices=[[x,origin],[x+w,origin],[x+w,origin+reach],[x,origin+reach]].map(([a,b])=>point(...frame.point(a,b,z)));
-  const left=Math.max(0,Math.floor(Math.min(...vertices.map(p=>p.x)))),right=Math.min(width,Math.ceil(Math.max(...vertices.map(p=>p.x))));
-  const top=Math.max(0,Math.floor(Math.min(...vertices.map(p=>p.y)))),bottom=Math.min(height,Math.ceil(Math.max(...vertices.map(p=>p.y))));
+  const left=Math.max(0,Math.floor(Math.min(...vertices.map(p=>p.x)))-1),right=Math.min(width,Math.ceil(Math.max(...vertices.map(p=>p.x)))+1);
+  const y0=Math.floor(Math.min(...vertices.map(p=>p.y))),y1=Math.ceil(Math.max(...vertices.map(p=>p.y)));
+  const top=Math.max(0,y0-1),bottom=Math.min(height,y1+1);
   if(left>=right||top>=bottom)return false;
   const patch=ctx.getImageData(left,top,right-left,bottom-top);
   for(let py=top;py<bottom;py++)for(let px=left;px<right;px++){
@@ -155,23 +157,24 @@ export function pixelRoom(canvas,room,edge,repaint,onAction,onArrange){
    const tx=Math.floor((a-x)*22/w),ty=Math.floor((b-origin)*48/reach);
    if(tx<0||tx>=22||ty<0||ty>=48)continue;
    const sample=4*(ty*sleepTexture.width+22*index+tx),at=py*width+px;
-   if(!sleepTexture.data[sample+3]||cuts[at]>project(view,world).depth+.015)continue;
-   patch.data.set(sleepTexture.data.subarray(sample,sample+4),((py-top)*(right-left)+px-left)*4);restingMask[at]=1;
+   const depth=project(view,world).depth;
+   if(!sleepTexture.data[sample+3]||cuts[at]>depth+.015)continue;
+   patch.data.set(sleepTexture.data.subarray(sample,sample+4),((py-top)*(right-left)+px-left)*4);actorDepth[at]=depth;
   }
+  inkSprite(patch,left,top,actorDepth,cuts,width,day,side);
   ctx.putImageData(patch,left,top);
   const head=point(...frame.point(x+w*.53,origin+reach*.14,z));
-  sleepingAnchor={x:head.x,y:Math.min(head.y,top),feetY:bottom};
+  sleepingAnchor={x:head.x,y:Math.min(head.y,Math.max(0,y0)),feetY:Math.min(height,y1)};
   return true;
  }
- function drawActor(actor,clip,index,flip,seat,narrow){
+ function drawActor(actor,clip,index,flip,seat,narrow,day,side){
   const reclined=clip==='nap'||clip==='sleep';
   const base=point(actor.u,actor.v,reclined?(actor.height??seat?.height??0):0);
   crop={x:Math.round(base.x-(flip?30:26)),y:Math.round(base.y-(reclined?38:43))};
-  actorPixels.fill(0);
   if(!eva.naturalWidth)return;
   const frame=actorFrame(clip,index,flip),image=ink.createImageData(56,48);
   const pivot=flip?30:26,scale=view.scale/28.35;
-  for(let i=0;i<actorPixels.length;i++){
+  for(let i=0;i<56*48;i++){
    const col=i%56,row=Math.floor(i/56);
    const srcCol=Math.round(pivot+(col-pivot)/(scale*(narrow?.72:1)));
    const srcRow=Math.round(42+(row-42)/scale),src=srcRow*56+srcCol;
@@ -180,8 +183,9 @@ export function pixelRoom(canvas,room,edge,repaint,onAction,onArrange){
    if(x<0||y<0||x>=width||y>=height)continue;
    const at=y*width+x,depth=base.depth+(base.y-y)/view.scale/Math.sqrt(2);
    if(cuts[at]>depth+.012)continue;
-   image.data.set(frame.data.subarray(4*src,4*src+4),4*i);actorPixels[i]=1;
+   image.data.set(frame.data.subarray(4*src,4*src+4),4*i);actorDepth[at]=depth;
   }
+  inkSprite(image,crop.x,crop.y,actorDepth,cuts,width,day,side);
   ink.putImageData(image,0,0);ctx.drawImage(pose,crop.x,crop.y);
  }
  function draw({climate,windowImage,objects,actor,expansion,flip,clip,frameIndex,seat,saved,revision,selection,issue,toy,carried,narrow,stateFor}){
@@ -193,7 +197,7 @@ export function pixelRoom(canvas,room,edge,repaint,onAction,onArrange){
    state.spin=Math.floor(state.spin*2)%12;
    return [o.id,state];
   }));
-  const sun=windowSun(climate);
+  const sun=windowSun(climate),side=rimSide(view,sun.across*sun.strength);
   if(windowImage)sky=windowImage;
   const key=[Math.round(sun.across*30),Math.round(sun.drop*30),Math.round(sun.strength*24),revision,expansion,selection?.id,selection?.u,selection?.v,selection?.turned,selection?.back,
     ...Array.from(poses.values(),p=>[p.lit,p.stage,p.drawer,p.kettleInHand].join(',')),saved.fridge,saved.computerOn,saved.blanket,saved.pillow,saved.channel,saved.draw,saved.shower,
@@ -207,11 +211,11 @@ export function pixelRoom(canvas,room,edge,repaint,onAction,onArrange){
    ground(ctx,selection,issue?'#c73c3355':'#eec46355');
    ctx.strokeStyle=issue?'#fb795d':'#ffd584';ctx.lineWidth=1;ctx.stroke();
   }
-  sleepingAnchor=null;restingMask.fill(0);
+  sleepingAnchor=null;actorDepth.fill(-Infinity);
   const bed=seat?.sleep&&objects.find(o=>o.id===seat.id);
-  if(bed&&(actor.recline??1)>.25&&drawInBed(bed,objects.find(o=>o.kind==='pillow'),frameIndex,actor.recline??1)){
-   actorPixels.fill(0);crop=null;
-  }else drawActor(actor,clip,frameIndex,flip,seat,narrow);
+  if(bed&&(actor.recline??1)>.25&&drawInBed(bed,objects.find(o=>o.kind==='pillow'),frameIndex,actor.recline??1,climate.daylight,side)){
+   crop=null;
+  }else drawActor(actor,clip,frameIndex,flip,seat,narrow,climate.daylight,side);
   if(toy){
    const p=point(toy.u,toy.v,toy.z);ctx.fillStyle=toy.kind==='ball'?'#d78558':'#e8dcc5';
    ctx.fillRect(Math.round(p.x)-2,Math.round(p.y)-1,5,2);
@@ -224,8 +228,8 @@ export function pixelRoom(canvas,room,edge,repaint,onAction,onArrange){
  }
  function hit(event){
   const r=canvas.getBoundingClientRect(),x=Math.floor((event.clientX-r.left)*width/r.width),y=Math.floor((event.clientY-r.top)*height/r.height);
-  const ax=x-(crop?.x??width),ay=y-(crop?.y??height),isActor=ax>=0&&ax<56&&ay>=0&&ay<48&&actorPixels[ay*56+ax];
-  let id=isActor||restingMask[y*width+x]?15:ids[y*width+x]||0;
+  const at=x>=0&&y>=0&&x<width&&y<height?y*width+x:-1;
+  let id=Number.isFinite(actorDepth[at])?15:ids[at]||0;
   if(!id&&x>width*.59&&y<height*.27)id=7;
   return {id,p:worldAtHeight(view,x,y)};
  }

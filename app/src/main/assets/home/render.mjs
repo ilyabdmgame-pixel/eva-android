@@ -7,6 +7,7 @@ import {furnitureCorners,surfaceTriangles} from './occlusion.mjs';
 import {parts} from './painted-parts.mjs';
 import {gait} from './orientation.mjs';
 import {bones} from './eva-rig.mjs';
+import {createEvaOutline} from './eva-outline.mjs';
 import {createEvaSkin} from './eva-skin.mjs';
 import {characterSelection} from './character-model.mjs';
 import {groundSole,gripGrid} from './eva-motion.mjs';
@@ -87,7 +88,7 @@ export function createScene(canvas) {
         if(skinWeights.y>2.)skinLight=mix(skinLight,mix(.91,1.03,diffuse),skinWeights.y-2.);
         if(pixelFinish){
           skinLight=mix(.76,1.20,smoothstep(.15,.80,diffuse));
-          if(skinWeights.y==1.)skinLight=mix(.91,1.17,diffuse);
+          if(skinWeights.y==1.)skinLight=mix(.88,1.04,diffuse);
         }
       }
       if(placingPart){
@@ -320,6 +321,18 @@ export function createScene(canvas) {
         if(rigged&&portrait.x>=0.&&coord.y<.5){
           px=texture(source,coord+vec2(portrait.x,0.));
           if(portrait.y>0.)px=mix(px,texture(source,coord+vec2(.25,0.)),portrait.y);
+          // The face is only a few texels wide on the desktop. Preserve its painted features.
+          if(pixelFinish){
+            // Preserve a hint of the painted upper lashes when the entire eye
+            // shrinks to one pixel. Use the current expression and respect blinks.
+            vec2 faceUV=coord*vec2(4.,2.);
+            vec2 iris=vec2(abs(faceUV.x-.5)-.166,faceUV.y-.672);
+            float eye=(1.-smoothstep(.021,.068,length(iris)))*(1.-portrait.y);
+            vec3 lash=textureLod(source,vec2(coord.x+portrait.x,.322),4.).rgb;
+            px.rgb=mix(px.rgb,min(px.rgb,lash),eye*.88);
+            float features=smoothstep(.282,.315,coord.y)*(1.-smoothstep(.37,.40,coord.y));
+            px.rgb=mix(px.rgb,max(vec3(.05),px.rgb*1.40-vec3(.35,.326,.298)),features);
+          }
         }else px=texture(source,currentUV);
         if(evaStep.y>0.){
           vec4 next=texture(source,nextUV);
@@ -387,10 +400,16 @@ export function createScene(canvas) {
       }
       if(pixelFinish){
         // Keep the shadows plum and the window light warm, with a limited tone ramp.
-        if(rigged)rgb=rgb*vec3(1.12,1.055,1.02)+vec3(.028,.017,.021);
+        if(rigged)rgb=rgb*vec3(1.045,1.045,1.03)+vec3(.022,.016,.018);
         float value=dot(rgb,vec3(.27,.58,.15));
         rgb=mix(vec3(value),rgb,1.055)*vec3(1.055,1.005,1.034);
         rgb+=vec3(.039,.023,.079)*(1.-smoothstep(.12,.59,value));
+        if(rigged){
+          // Roll off highlights together so sunbeams do not bleach the face or shoes.
+          float peak=max(rgb.r,max(rgb.g,rgb.b));
+          float excess=max(0.,peak-.76);
+          rgb*=(.76+excess/(1.+4.2*excess))/max(.76,peak);
+        }
         rgb=floor(clamp(rgb,0.,1.)*25.+.5)/25.;
       }
       outColor=vec4(rgb,opacity);
@@ -548,6 +567,9 @@ export function createScene(canvas) {
   }
 
   const evaSkin=createEvaSkin(gl);
+  let outline;
+  try{outline=createEvaOutline(gl,program,backdropVao,uniforms);}
+  catch(error){console.warn('Eva outline disabled:',error.message);}
   texture('eva-rig-skin','art/eva-rig-skin.webp');
   let personalMesh=null;
   const personalSkin='room-personal-skin';
@@ -859,8 +881,14 @@ export function createScene(canvas) {
     const actorMaterial=personalMesh?personalSkin:'eva-rig-skin';
     if(evaSkin.visible&&(pick||textures.get(actorMaterial).ready)){
       gl.uniform1i(uniforms.structure,0);
+      const outlined=!pick&&outline?.begin(view,personalMesh??lastActor.mesh,lastActor.pose);
       material(actorMaterial);
       evaSkin.draw(uniforms);
+      if(outlined){
+        if(hasCoverage)gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+        outline.finish(view,lightDay,sunlight[0]*sunlight[2]);
+        if(hasCoverage)gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      }
     }
     if(partInstances.length){
       gl.uniform1i(uniforms.structure,0);material('street-illustrations');
@@ -981,7 +1009,7 @@ export function createScene(canvas) {
       for(const part of partBuffers.values()){
         gl.deleteVertexArray(part.vao);gl.deleteBuffer(part.buffer);gl.deleteBuffer(part.elements);
       }
-      evaSkin.retire?.();
+      outline?.retire();evaSkin.retire?.();
       gl.deleteBuffer(buf);gl.deleteVertexArray(backdropVao);gl.deleteVertexArray(dynamicVao);
       gl.deleteFramebuffer(hitBuffer);gl.deleteTexture(hitImage);gl.deleteRenderbuffer(hitDepth);
       gl.deleteProgram(program);
