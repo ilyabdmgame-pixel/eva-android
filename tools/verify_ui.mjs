@@ -443,8 +443,20 @@ try{
         const eyes=document.querySelector('.avatar-cel-lids'),face=document.querySelector('.avatar-cel-face');
         if(!eyes.hidden){window.sawBlink=true;if(!face.hidden&&Number(face.dataset.frame)>0)window.eyeOverlap=true;}
       }).observe(document.querySelector('.avatar-head'),{attributes:true,subtree:true});`);
+    // Hold the first eyelid frame for longer than a complete blink. The
+    // observer must still see closed lids after the gaze returns to centre.
+    await portrait.evaluate(`window.delayedBlink=false;
+      const nativeFrame=window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame=callback=>nativeFrame(now=>{
+        if(!window.delayedBlink && callback.name==='tick' && document.querySelector('.avatar-cel-face').hidden){
+          window.delayedBlink=true;
+          window.requestAnimationFrame=nativeFrame;
+          setTimeout(()=>nativeFrame(callback),380);
+        }else callback(now);
+      });`);
     await portrait.press(named('Моргание'),'Blink after a sideways gaze');
-    await portrait.until('window.sawBlink','The requested blink was lost on the way back to centre');
+    await portrait.until("window.delayedBlink && window.sawBlink && document.querySelector('.avatar-cel-lids').hidden",
+      'The delayed blink did not close and reopen on the way back to centre');
     assert.equal(await portrait.evaluate('window.eyeOverlap'),false);
     await portrait.press("document.querySelector('#avatar-preview-close')",'Close preview');
     await portrait.rpc('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});

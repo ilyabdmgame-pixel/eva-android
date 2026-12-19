@@ -293,6 +293,7 @@
       // A WebView can expose the new media value before sending change.
       if(syncMotion())return;
       if(now-lastTick>=1000/fps-.8){
+        const previousTick=lastTick;
         lastTick=now;
         if(current){
           const delta=clamp(now-faceAt,0,80);faceAt=now;
@@ -311,6 +312,13 @@
           }
         }
         if(blinkStarted!==null){
+          // A slow WebView can skip the whole 300 ms preview on the first
+          // paint. Limit its step like the gaze transition. Automatic blinks
+          // still keep wall time so they never queue up after a stall.
+          if(previewing()){
+            const delta=now-Math.max(previousTick,blinkStarted);
+            if(delta>80)blinkStarted+=delta-80;
+          }
           const elapsed=now-blinkStarted,index=blinkAt(elapsed);
           if(elapsed>=300)clearBlink();
           else{
