@@ -373,7 +373,33 @@ try{
     await fallback.until("document.querySelector('#screen')?.dataset.graphics==='fallback'",'Fallback desktop did not initialise');
     await fallback.press("document.querySelector('#town-compose [data-expand]')",'Open chat in fallback mode');
     assert.equal(await fallback.evaluate('window.testOpened'),'chat');
-    await fallback.press("document.querySelector('#all')",'Fallback launcher apps');
+    // Reproduce the Android 11 viewport before press() can scroll a clipped
+    // target into view. Simulate missing CSS features in local test styles.
+    await fallback.rpc('Emulation.setDeviceMetricsOverride',{width:393,height:740,deviceScaleFactor:1,mobile:true});
+    await fallback.evaluate(`(async()=>{
+      for(const link of document.querySelectorAll('link[rel=stylesheet]')){
+        const css=await (await fetch(link.href)).text();
+        const style=document.createElement('style');
+        style.textContent=css.replaceAll('dvh','unsupportedvh').replaceAll('inset:','old-inset:')
+          .replaceAll(':has(',':unsupported(').replaceAll(':is(',':unsupported(');
+        link.replaceWith(style);
+      }
+    })()`);
+    const tapVisible=async selector=>{
+      const element='document.querySelector('+JSON.stringify(selector)+')';
+      await fallback.until(`(()=>{
+        const e=${element},r=e?.getBoundingClientRect();
+        return r?.height>0 && r.top>=0 && r.bottom<=innerHeight &&
+          e.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+      })()`,'Outside legacy WebView: '+selector);
+      await fallback.press(element,selector);
+    };
+    await tapVisible('#inline-monitor [aria-label="Развернуть диспетчер"]');
+    await tapVisible('#sheet [data-tab="services"]');
+    await fallback.until("document.querySelector('#content').textContent.includes('PID 201')",'Legacy monitor services');
+    await tapVisible('#sheet .device-refresh');
+    await tapVisible('#close');
+    await tapVisible('#all');
     await fallback.until("document.querySelector('.app[aria-label=\"Книги\"]')",'Fallback app drawer failed');
     await fallback.evaluate("document.querySelector('.app[aria-label=\"Книги\"]').click()");
     assert.equal(await fallback.evaluate('window.testOpened'),'example.reader/.Main');

@@ -101,6 +101,10 @@ public final class HomeSmoke extends Instrumentation {
                 + "if(!e.contains(document.elementFromPoint(x,y)))return null;"
                 + "window.evaSmokeClick=false;e.addEventListener('click',()=>window.evaSmokeClick=true,{once:true});"
                 + "return [x/innerWidth,y/innerWidth]})()");
+        if (rect == null || "null".equals(rect)) {
+            throw new AssertionError("Control is covered or outside the viewport: " + selector + " " +
+                    dom("JSON.stringify([innerWidth,innerHeight,document.querySelector(" + quoted + ").getBoundingClientRect()])"));
+        }
         JSONArray point = new JSONArray(rect);
         float nx = (float) point.getDouble(0), ny = (float) point.getDouble(1);
         float[] local = new float[2];
