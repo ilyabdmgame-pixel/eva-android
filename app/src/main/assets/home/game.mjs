@@ -1213,7 +1213,7 @@ function paint(t=now()){
    return;
  }
  if(!renderer&&pixelMode()){
-   pixels??=makeFallbackRoom();
+   if(pixels==null)pixels=makeFallbackRoom();
    const rect=pixelCanvas.getBoundingClientRect();
    view={width:pixelCanvas.width,height:pixelCanvas.height,cssWidth:rect.width,cssHeight:rect.height};
    const act=desktopPose(t);

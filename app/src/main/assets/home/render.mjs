@@ -963,8 +963,10 @@ export function createScene(canvas) {
     if(!pick){
       if(!view.pixelFinish){
         uploadPanel('landscape',sky(width,height,lightDay));
-        gl.bindTexture(gl.TEXTURE_2D,textures.get('landscape').t);
       }
+      // The compact desktop uses a procedural sky, but its sampler still
+      // requires a complete texture even on the first frame after a resize.
+      gl.bindTexture(gl.TEXTURE_2D,textures.get(view.pixelFinish?'white':'landscape').t);
       gl.uniform1i(uniforms.backdrop,1);
       gl.uniform1f(uniforms.daylight,lightDay);
       gl.bindVertexArray(backdropVao);gl.depthMask(false);

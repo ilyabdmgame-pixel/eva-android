@@ -9,7 +9,7 @@ export function roomSky(){
  return (width,height,day)=>{
    const [w,h]=skySize(width,height),step=Math.round(day*16);
    if(canvas&&canvas.width===w&&canvas.height===h&&step===light)return null;
-   canvas??=document.createElement('canvas');
+   if(!canvas)canvas=document.createElement('canvas');
    canvas.width=w;canvas.height=h;light=step;
    drawSky(canvas.getContext('2d',{alpha:false}),w,h,step/16);
    return canvas;

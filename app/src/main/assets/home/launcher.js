@@ -189,7 +189,7 @@ function drawer(query=''){
   out.append(sections);
  }
  out.append(search,grid,foot);
- const normalize=value=>value.trim().toLocaleLowerCase('ru').replaceAll('ё','е');
+ const normalize=value=>value.trim().toLocaleLowerCase('ru').replace(/ё/g,'е');
  const assigned=pinMode||drawerSection==='all'?null:new Set(groups.flatMap(group=>group.keys));
  const entries=apps.filter(app=>!assigned?.has(app.key)).map(app=>({
   app,name:normalize(app.name),key:normalize(app.key),card:null

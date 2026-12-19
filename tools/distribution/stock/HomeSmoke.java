@@ -83,7 +83,7 @@ public final class HomeSmoke extends Instrumentation {
 
     private void tap(String selector) throws Exception {
         visible(selector);
-        // The native battery badge shifts this header during cold start. Wait for
+        // The inline metrics can shift the header during cold start. Wait for
         // Chromium to submit the measured layout before injecting a screen tap.
         ArrayBlockingQueue<Boolean> drawn = new ArrayBlockingQueue<>(1);
         home.runOnUiThread(() -> {
@@ -152,13 +152,16 @@ public final class HomeSmoke extends Instrumentation {
             if (!getUiAutomation().performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)) throw new AssertionError("System rejected HOME");
             await("launcher window", () -> home != null && activePackage(pkg));
             await("launcher ready", () -> "true".equals(dom("typeof window.openDeviceMonitor==='function' && typeof window.setHomeActive==='function'")));
-            visible("#battery:not([hidden])");
-            tap("#device-monitor");
+            visible("#inline-monitor [data-metric=battery] strong");
+            await("battery reading", () -> "true".equals(dom(
+                    "/^[0-9]{1,3}%$/.test(document.querySelector('#inline-monitor [data-metric=battery] strong')?.textContent)")));
+            tap("#inline-monitor [aria-label='Развернуть диспетчер']");
             visible("#sheet[data-page='device-monitor'] .device-metrics");
-            tap("button[data-tab='services']");
-            visible("button[data-tab='services'][aria-pressed='true']");
-            visible(".device-results .sub");
-            tap(".device-refresh");
+            tap("#sheet button[data-tab='services']");
+            visible("#sheet button[data-tab='services'][aria-pressed='true']");
+            visible("#sheet .device-results .sub");
+            visible("#sheet .device-refresh:not(:disabled)");
+            tap("#sheet .device-refresh");
             tap("#close");
             home.startActivity(new Intent(Settings.ACTION_SETTINGS));
             await("system Settings", () -> activePackage("com.android.settings"));

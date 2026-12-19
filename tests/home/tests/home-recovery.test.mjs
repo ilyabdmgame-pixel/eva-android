@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync,readdirSync} from 'node:fs';
 import vm from 'node:vm';
 
 test('returning from Android overview clears a stale modal lock even when its logical sheet was lost',()=>{
@@ -121,4 +121,19 @@ test('leaving Home cancels a delayed long-press without discarding a completed t
  handlers.get('pointercancel')(pointer);
  assert.equal(capture,undefined);
  assert.equal(timers.size,0);
+});
+
+test('stock WebView can parse Home modules and chat scripts before any compatibility shim runs',()=>{
+ const home=new URL('../../../app/src/main/assets/home/',import.meta.url);
+ const chat=new URL('../../../runtime/codex-mobile/',import.meta.url);
+ const html=readFileSync(new URL('index.html',chat),'utf8');
+ const files=readdirSync(home).filter(name=>/\.m?js$/.test(name)).map(name=>new URL(name,home));
+ for(const [,name] of html.matchAll(/<script src="\/([^"]+\.js)"/g))files.push(new URL(name,chat));
+ assert(files.some(file=>file.pathname.endsWith('/game.mjs')));
+ assert(files.some(file=>file.pathname.endsWith('/character-chat.js')));
+ for(const file of files){
+  // Chrome 83 accepts optional chaining but fails the entire module on
+  // logical assignment. String.replaceAll is also absent in this WebView.
+  assert.doesNotMatch(readFileSync(file,'utf8'),/\?\?=|\|\|=|&&=|\.replaceAll\(/,file.pathname);
+ }
 });

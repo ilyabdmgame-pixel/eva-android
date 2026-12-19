@@ -2830,7 +2830,7 @@ window.evaChatBack=()=>{
  }
  function textOf(el){return el?.dataset.rawText??el?.textContent??''}
  // Search across messages, with one result per message. The markdown, poll and image nodes stay intact.
- const normalize=value=>value.toLocaleLowerCase('ru-RU').replaceAll('ё','е');
+ const normalize=value=>value.toLocaleLowerCase('ru-RU').replace(/ё/g,'е');
  function clearMatch(){
   marked?.classList.remove('found-message');marked=null;
   CSS.highlights?.delete('eva-match');

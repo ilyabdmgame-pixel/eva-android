@@ -15,8 +15,8 @@ export function restoreRoomSave(value){
    if(!record(p))delete room.chairs[id];
  }
  room.decor=entries(room.decor);
- room.window??=false;
- room.dialog??=0;
+ if(room.window==null)room.window=false;
+ if(room.dialog==null)room.dialog=0;
  if(!Number.isFinite(room.townGrid)||room.townGrid<=0)delete room.townGrid;
  const economy=initialEconomy(room.economy,room);
  if(economy===room.economy){

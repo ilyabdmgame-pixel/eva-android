@@ -115,7 +115,8 @@
     host.replaceChildren(); delete host.dataset.kind;
   }
   function size() {
-    return viewport ||= {width:Math.max(1,stage.clientWidth), height:Math.max(1,stage.clientHeight)};
+    if(!viewport)viewport={width:Math.max(1,stage.clientWidth), height:Math.max(1,stage.clientHeight)};
+    return viewport;
   }
   async function makeScene(id, signal) {
     // Skip the multi-megabyte model download altogether on Canvas-only WebViews.
