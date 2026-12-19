@@ -68,6 +68,7 @@
 
   const composer = document.getElementById('form');
   const input = document.getElementById('input');
+  const normalHint=input?.placeholder;
   const mic = document.getElementById('mic');
   const expand = document.createElement('button');
   expand.id = 'eva-compose-expand';
@@ -94,6 +95,8 @@
       else if(narration.parentNode===header)narrationAnchor.before(narration);
     }
     composer?.classList.toggle('eva-composer', themed);
+    if(normalHint&&input.placeholder===(themed?normalHint:'Напиши…'))
+      input.placeholder=themed?'Напиши…':normalHint;
     expand.hidden = !themed;
     window.updateComposerActions?.();
     const quick=active&&!voiceSession();
@@ -102,6 +105,7 @@
     if(!quick)setTools(false);
     placeWorkCards(quick);
     if (active === composing) return;
+    if(quick)setScreen(EvaApp.screenTaskEnabled?.()??false);
     if (active && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       [header, composer].forEach(node => node?.animate?.([
         { opacity: .65, translate: '0 5px' }, { opacity: 1, translate: '0 0' }
@@ -156,7 +160,22 @@
     const enabled=screenToggle.getAttribute('aria-pressed')!=='true';
     EvaApp.enableScreenTask(enabled);setScreen(enabled);
   });
+  // Drafts can move between chat views before a failed send is retried.
+  // Track only files added here. A manual attachment may have the same path.
+  const automaticScreens=new WeakSet();
+  function removeAutomaticScreens(exceptPath){
+    if(typeof attachments==='undefined')return;
+    let changed=false;
+    for(let i=attachments.length-1;i>=0;i--){
+      if(automaticScreens.has(attachments[i])&&attachments[i].path!==exceptPath){
+        attachments.splice(i,1);
+        changed=true;
+      }
+    }
+    if(changed)renderAttachmentChips();
+  }
   function setScreen(enabled){
+    if(!enabled)removeAutomaticScreens();
     screenToggle.setAttribute('aria-pressed',String(enabled));
     screenToggle.textContent=enabled?'С экраном':'Без экрана';
   }
@@ -182,11 +201,12 @@
     }));
   }
   let awaiting=false, previousAnswer=null;
-  const insert=action('Вставить ответ',()=>{
+  const insert=action('Вставить',()=>{
     const reply=latestAnswer();
     if(overlayActive()&&reply&&reply!==previousAnswer&&!busy)EvaApp.insertTaskReply(reply.dataset.rawText||reply.textContent);
   });
   insert.id="eva-insert-reply";insert.hidden=true;header.append(insert);
+  insert.setAttribute('aria-label','Вставить ответ в исходное приложение');
   function latestAnswer(){const replies=document.querySelectorAll('#messages .agent');return replies[replies.length-1];}
   function updateInsert(){insert.hidden=!awaiting||busy||!latestAnswer()||latestAnswer()===previousAnswer;}
   new MutationObserver(updateInsert).observe(document.getElementById('messages'),{childList:true});
@@ -197,14 +217,21 @@
     if(wantsScreen){
       function stop(reason){event.preventDefault();event.stopImmediatePropagation();EvaApp.petComposerDetails();message(reason);}
       if(modelProvider!=='codex'){stop('Для анализа экрана выбери Codex или нажми «Без экрана».');return;}
-      const frame=JSON.parse(EvaApp.screenTaskMaterial());
-      if(!frame.path){stop((frame.error||'Снимок недоступен')+'. Можно отправить задачу без экрана.');return;}
+      let frame;
+      try{frame=JSON.parse(EvaApp.screenTaskMaterial());}
+      catch{stop('Не удалось получить снимок. Попробуй ещё раз или выбери «Без экрана».');return;}
+      if(typeof frame?.path!=='string'||!frame.path.trim()){
+        stop((frame?.error||'Снимок недоступен')+'. Можно отправить задачу без экрана.');return;
+      }
+      removeAutomaticScreens(frame.path);
       if(!attachments.some(f=>f.path===frame.path)){
         if(attachments.length>=20){stop('Освободи место для снимка.');return;}
-        attachments.push({path:frame.path,name:'Экран приложения'+(frame.app?' · '+frame.app:''),image:true});
+        const automaticScreen={path:frame.path,name:'Экран приложения'+(frame.app?' · '+frame.app:''),image:true};
+        automaticScreens.add(automaticScreen);
+        attachments.push(automaticScreen);
         renderAttachmentChips();
       }
-    }
+    }else removeAutomaticScreens();
     previousAnswer=latestAnswer();awaiting=true;insert.hidden=true;
     EvaApp.petComposerDetails();
   },true);
@@ -212,7 +239,7 @@
   const items = [
     { id:'ball', name:'Мяч' }, { id:'camera', name:'Фотоаппарат' }, { id:'plane', name:'Самолёт' }
   ];
-  let dialog, stage, heading, timer;
+  let dialog, stage, heading, gameMenu, timer;
   function make(tag, text, className) {
     const node = document.createElement(tag);
     if (text) node.textContent = text;
@@ -239,15 +266,17 @@
     stopClock();
     document.removeEventListener('visibilitychange', onVisibility);
     dialog.remove();
-    dialog = stage = heading = null;
+    dialog = stage = heading = gameMenu = null;
     games.focus();
     return true;
   }
   function onVisibility() { if (document.hidden) closeGames(); }
-  function page(name) {
+  function page(name, home=false) {
     stopClock();
+    gameMenu.hidden=home;
     heading.textContent = name;
     stage.replaceChildren();
+    dialog.scrollTop=0;
     heading.focus();
   }
   function status(text) {
@@ -273,7 +302,9 @@
     heading = make('h2');
     heading.id = 'eva-game-title';
     heading.tabIndex = -1;
-    bar.append(heading, action('В чат', closeGames, 'game-close'));
+    gameMenu=action('Игры',menu,'game-close');
+    gameMenu.setAttribute('aria-label','Назад к играм');
+    bar.append(gameMenu, heading, action('В чат', closeGames, 'game-close'));
     stage = make('section', '', 'game-stage');
     dialog.append(bar, stage);
     document.body.append(dialog);
@@ -284,7 +315,7 @@
     menu();
   }
   function menu() {
-    page('Игры с Евой');
+    page('Игры с Евой',true);
     function choice(name, description, item, start) {
       const entry = action('', start, 'game-entry');
       const copy = make('span');
@@ -294,6 +325,81 @@
     }
     choice('Карманные пары','Найди три пары в моих карманах.',items[1],pairs);
     choice('Отбей подачу','Лови момент. У тебя пять мячей.',items[0],volley);
+    choice('За мной','Запомни порядок и повтори без спешки.',items[2],sequence);
+  }
+  function sequence() {
+    page('За мной');
+    const pattern=[];
+    const line=status('Смотри на предметы, потом нажми их в том же порядке.');
+    const row=make('div','','memory-row');
+    const labels=items.map(item=>item.id==='camera'?'Камера':item.name);
+    const keys=items.map((item,index)=>{
+      const key=action('',()=>pick(index),'memory-key');
+      key.append(prop(item),make('span',labels[index]));
+      row.append(key);
+      return key;
+    });
+    const replay=action('Показать порядок',show,'game-primary');
+    stage.append(row,replay);
+    let active=false,step=0;
+    function lock(locked){
+      active=!locked;
+      for(const key of keys)key.disabled=locked;
+    }
+    function extend(){
+      const last=pattern[pattern.length-1];
+      let next=Math.floor(Math.random()*(last===undefined?keys.length:keys.length-1));
+      if(last!==undefined&&next>=last)next++;
+      pattern.push(next);
+    }
+    function show(){
+      if(replay.disabled)return;
+      if(step===pattern.length)extend();
+      step=0;
+      lock(true);
+      replay.disabled=true;
+      replay.textContent='Смотри…';
+      function cue(i){
+        const index=pattern[i];
+        keys[index].className='memory-key lit';
+        line.textContent=(i+1)+' из '+pattern.length+' · '+labels[index];
+        later(()=>{
+          keys[index].className='memory-key';
+          if(i+1<pattern.length)later(()=>cue(i+1),190);
+          else {
+            lock(false);
+            line.textContent='Теперь повтори. Всего нажатий — '+pattern.length+'.';
+            replay.disabled=false;
+            replay.textContent='Показать ещё раз';
+            keys[0].focus();
+          }
+        },950);
+      }
+      cue(0);
+    }
+    function pick(index){
+      if(!active)return;
+      if(index!==pattern[step]){
+        line.textContent='На шаге '+(step+1)+' был другой предмет. Посмотрим ещё раз?';
+        lock(true);
+        replay.focus();
+        return;
+      }
+      step++;
+      line.textContent='Верно! '+step+' из '+pattern.length+'.';
+      if(step!==pattern.length)return;
+      lock(true);
+      if(pattern.length===5){
+        line.textContent='Все пять на месте. Ладно, напоминать мне теперь будешь ты.';
+        replay.remove();
+        endButtons(sequence);
+      }else{
+        replay.textContent='Добавить предмет';
+        replay.focus();
+      }
+    }
+    extend();extend();
+    lock(true);
   }
   function pairs() {
     page('Карманные пары');
@@ -331,12 +437,15 @@
         for (const k of [a,i]) {
           buttons[k].disabled=true;
           buttons[k].classList.add('found');
+          buttons[k].setAttribute('aria-label','Пара найдена · '+cards[k].name);
         }
         line.textContent = matches===3 ? 'Все три пары твои. Ходов: ' + turns + '. Карманы верни!' :
           'Нашлись! Пар: ' + matches + ' из 3.';
         if (matches===3) endButtons(pairs);
+        else buttons.find(button=>!button.disabled)?.focus();
       } else {
         locked=true;
+        for(const k of [a,i])buttons[k].classList.add('missed');
         line.textContent=cards[a].name + ' и ' + cards[i].name + '. Мимо.';
         later(() => { cover(a); cover(i); locked=false; line.textContent='Открывай следующую пару.'; }, 1200);
       }
@@ -356,7 +465,7 @@
       stopClock();
       if (hit) hits++;
       state='between';
-      court.className='volley-court';
+      court.className='volley-court '+(hit?'returned':'missed');
       line.textContent='Подача ' + round + '/5 · Отбито ' + hits + '. ' + text;
       if (round===5) {
         court.remove();

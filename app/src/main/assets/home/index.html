@@ -4,7 +4,18 @@
   <p class="stream-chat-empty">Зрители подключаются…</p>
   <ol role="log" aria-labelledby="stream-chat-title" tabindex="0"></ol>
 </aside>
-<div id="speech"></div></div><button id="leave-3d"><i data-eva-icon="collapse"></i> Рабочий стол</button><time id="focus-time"></time>
+<canvas id="stroll-weather" width="1" height="1" aria-hidden="true"></canvas>
+<div id="speech"></div>
+<button id="enter-3d" aria-label="Открыть комнату в 3D"><i data-eva-icon="expand"></i>3D</button>
+</div><button id="leave-3d"><i data-eva-icon="collapse"></i> Рабочий стол</button><time id="focus-time"></time>
+<nav id="room-camera" aria-label="Камера комнаты">
+ <button data-camera="left" aria-label="Повернуть влево на 45 градусов"><i data-eva-icon="rotateLeft"></i></button>
+ <button data-camera="right" aria-label="Повернуть вправо на 45 градусов"><i data-eva-icon="rotateRight"></i></button>
+ <button data-camera="follow" aria-label="Камера следит за Евой" aria-pressed="false"><i data-eva-icon="avatar"></i>Ева</button>
+ <button data-camera="out" aria-label="Отдалить"><i data-eva-icon="remove"></i></button>
+ <button data-camera="reset" aria-label="Восстановить исходный вид">100%</button>
+ <button data-camera="in" aria-label="Приблизить"><i data-eva-icon="add"></i></button>
+</nav>
 <nav id="focus-actions" aria-label="Действия в комнате">
  <button id="focus-activities"><i data-eva-icon="spark"></i>Занятия</button>
  <button id="focus-items"><i data-eva-icon="item"></i>Предметы</button>
@@ -14,6 +25,12 @@
 <button id="weather" aria-haspopup="dialog"><span id="sky-icon" aria-hidden="true"></span><span class="sky-details"><strong id="sky-value">Погода</strong><small id="sky-source"></small></span></button><h2 class="monitor-title" id="monitor-title">Диспетчер</h2><section id="inline-monitor" aria-labelledby="monitor-title"></section></header>
 <div class="legacy-status" hidden><div class="top-status"><span id="battery" hidden><span id="battery-level"></span></span><button id="wallet"><span id="balance">—</span></button><button id="device-monitor">Диспетчер</button></div></div>
 <div id="world-status" role="status" hidden></div>
+<button id="stroll-title" aria-pressed="false"><i data-eva-icon="search" aria-hidden="true"></i><span></span></button>
+<nav id="stroll-nav" aria-label="Прогулка">
+ <button id="stroll-route" aria-haspopup="dialog"><i data-eva-icon="map"></i>Маршрут</button>
+ <button id="stroll-host"><i data-eva-icon="chat"></i><span></span></button>
+ <button id="stroll-places" aria-haspopup="dialog"><i data-eva-icon="compass"></i>Рядом</button>
+</nav>
 <button id="town-mark" hidden></button><div id="town-answer" hidden></div><section id="town-options" hidden></section>
 <section id="layout-tools" aria-label="Расстановка" hidden><div><strong id="layout-name"></strong><span id="layout-hint" role="status"></span></div><div class="layout-buttons"><button id="layout-palette"><i data-eva-icon="add" aria-hidden="true"></i>Предмет</button><button id="layout-delete" hidden><i data-eva-icon="bin" aria-hidden="true"></i>Убрать</button><button id="layout-rotate" hidden><i data-eva-icon="rotateRight" aria-hidden="true"></i><span id="layout-angle">Повернуть</span></button><button id="layout-undo" hidden><i data-eva-icon="rotateLeft" aria-hidden="true"></i>Шаг назад</button><button id="layout-pan" aria-pressed="false" hidden>Обзор</button><button id="layout-cancel">Закрыть</button><button id="layout-apply" hidden><i data-eva-icon="check" aria-hidden="true"></i>Поставить</button></div></section>
 <nav id="desktop-tools" aria-label="Приложения и комната">

@@ -43,6 +43,17 @@ final class PetMotion {
         float nearbyWeight, nearbyFootX;
         float blend, shiftX, shiftY, gaitFootX, angle,airPhase=-1,airAmplitude=1;
         boolean mirrored, seatedPivot;
+
+        void still(int frame){
+            // A tap or a reattached window can interrupt any blended walk,
+            // seated activity or jump. Preserve facing only.
+            this.frame=frame;
+            nextFrame=nearbyFrame=blendOrigin=-1;
+            nearbyWeight=nearbyFootX=blend=shiftX=shiftY=gaitFootX=angle=0;
+            airPhase=-1;
+            airAmplitude=1;
+            seatedPivot=false;
+        }
     }
 
     private PetMotion() {}

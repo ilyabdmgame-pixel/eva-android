@@ -8,7 +8,7 @@ test('close saves edited style, preserves edits on failure and does not clear an
  function element(id){
   if(!nodes.has(id)){
    const node=new EventTarget();
-   Object.assign(node,{value:'',open:false,close(){this.open=false;},showModal(){this.open=true;}});
+   Object.assign(node,{value:'',hidden:id==='frame-controls',open:false,close(){this.open=false;},showModal(){this.open=true;}});
    nodes.set(id,node);
   }
   return nodes.get(id);
@@ -16,7 +16,9 @@ test('close saves edited style, preserves edits on failure and does not clear an
  let saved='old',fail=false,writes=0;
  const document=new EventTarget();
  Object.assign(document,{getElementById:element,documentElement:{dataset:{evaCustomPortrait:'0'}}});
- const context={window:{},document,location:{hash:''},fetch:async(url,options)=>{
+ const preferences=new Map([['eva-expressions','face']]);
+ const localStorage={getItem:k=>preferences.get(k),setItem:(k,v)=>preferences.set(k,v)};
+ const context={window:{},document,localStorage,location:{hash:''},fetch:async(url,options)=>{
   if(options.method==='POST'){
    writes++;
    if(fail)return {ok:false,json:async()=>({error:'offline'})};
@@ -25,6 +27,10 @@ test('close saves edited style, preserves edits on failure and does not clear an
   return {ok:true,json:async()=>({style:saved,portraitVersion:''})};
  }};
  vm.runInNewContext(fs.readFileSync(require.resolve('../runtime/codex-mobile/appearance-ui.js'),'utf8'),context);
+ const expressions=element('expression-mode');
+ assert.equal(expressions.value,'face');
+ expressions.value='off';expressions.onchange();
+ assert.equal(preferences.get('eva-expressions'),'off');
  await context.window.EvaAppearance.refresh();
  const dialog=element('appearance-settings'),field=element('appearance-style'),close=element('appearance-close');
  await close.onclick();assert.equal(writes,0);dialog.showModal();

@@ -4,10 +4,11 @@ import android.content.res.AssetManager;
 import android.system.Os;
 import java.io.*;
 
-/** Optional update for configured runtimes. Only named chat assets may be replaced. */
+/** Optional update for configured runtimes. Only the named chat runtime files may be replaced. */
 final class ChatUiDelta {
     private static final String[] FILES = {
-        "index.html", "app.js", "style.css", "ui-icons.js", "question-options.js", "portrait.js"
+        "index.html", "app.js", "style.css", "ui-icons.js", "question-options.js", "portrait.js",
+        "dot.js", "dot-chat.js", "dot-chat.css", "server.js", "turn-router.js", "town-chat.js"
     };
 
     // First source, target, then any additional compatible source versions (one per line).

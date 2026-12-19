@@ -30,3 +30,18 @@ body.eva-model-portrait #personal-portrait-image{visibility:hidden}
 #character-models select { max-width:100%; }
 #character-models .character-slot { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.4rem; min-height:36px; }
 #character-models [role=status]:empty { display:none; }
+
+#expression-mode{min-height:48px;width:100%;font:inherit}
+#character-models,.character-slot>span{min-width:0;overflow-wrap:anywhere}
+#character-models select{min-width:0;width:100%}
+body.eva-model-portrait #character-model-view{transform-origin:50% 30%;transform:translateY(var(--chat-head-y,0%)) scale(var(--chat-head-scale,1))}
+body.eva-framing :is(#sidebar,#sidebar-backdrop,#top-panel){visibility:hidden}
+body dialog#appearance-settings.framing::backdrop{background:transparent}
+body dialog#appearance-settings.framing>:not(#frame-controls){display:none}
+body dialog#appearance-settings.framing #frame-controls{border:0;padding:0;gap:4px;margin:0}
+#frame-controls label{display:grid;grid-template-columns:6em minmax(0,1fr);align-items:center}
+#frame-controls input{min-width:0;width:100%;height:48px;margin:0;accent-color:#c4abff}
+#frame-controls button{flex:1;min-height:48px}
+body #appearance-settings #frame-done{background:#c9afff;color:#291c39;font-weight:650}
+body #appearance-settings #frame-open{width:100%;margin-top:12px}
+body:not(.eva-model-portrait) #appearance-settings #frame-open{display:none}

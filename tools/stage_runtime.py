@@ -36,6 +36,7 @@ def add_file(archive, source, name):
 
 
 def runtime_files():
+    yield RUNTIME / "codex-mobile/telegram-editor.jar", "root/codex-mobile/telegram-editor.jar"
     for name in ("eva-rig.mjs", "eva-clips.mjs"):
         yield ROOT / "app/src/main/assets/home" / name, "root/codex-mobile/model-rig/" + name
     for name in ("LICENSE", "three.module.min.js", "GLTFLoader.js", "BufferGeometryUtils.js"):

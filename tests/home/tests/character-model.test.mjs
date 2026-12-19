@@ -50,21 +50,28 @@ test('selection and reset ignore stale, aborted and failed decodes and can retry
  assert.deepEqual(paints,['mesh A',null,null,'mesh C']);assert.equal(loads[6].signal.aborted,true);
 });
 test('stock to personal to stock replaces both indexed buffers, keeps palette, and disables stock face offsets',()=>{
- const uploads=[],freed=[],palette=[],offsets=[],draws=[];
+ const uploads=[],freed=[],palette=[],offsets=[],mouths=[],palms=[],draws=[];
  let next=0;
  const gl={createVertexArray:()=>++next,createBuffer:()=>++next,bindVertexArray(){},bindBuffer(){},
    ARRAY_BUFFER:1,ELEMENT_ARRAY_BUFFER:2,FLOAT:3,UNSIGNED_SHORT:4,TRIANGLES:5,
    bufferData:(kind,data)=>uploads.push(data),vertexAttribPointer(){},enableVertexAttribArray(){},
    deleteVertexArray:v=>freed.push(v),deleteBuffer:v=>freed.push(v),uniform1i(){},
-   uniformMatrix4fv:(key,transpose,value)=>palette.push(value),uniform2f:(key,x,y)=>{if(key==='portrait')offsets.push([x,y]);},
+   uniformMatrix4fv:(key,transpose,value)=>palette.push(value),uniform2f:(key,x,y)=>{
+     if(key==='portrait')offsets.push([x,y]);
+     if(key==='mouth')mouths.push([x,y]);
+   },
+   uniform2fv:(key,value)=>{if(key==='palms')palms.push(value);},
    drawElements:(prim,count,type)=>draws.push([count,type])};
  const actor=createEvaSkin(gl),original=readCharacterMesh(fixture()),custom=readCharacterMesh(fixture());
- const pose={matrices:new Float32Array(16*16),face:2,blink:.3,bedFloor:0}, uniforms={portrait:'portrait'};
+ const pose={matrices:new Float32Array(16*16),face:2,blink:.3,mouth:[.85,.1],bedFloor:0,palms:[.7,.3]},
+   uniforms={portrait:'portrait',palms:'palms',mouth:'mouth'};
  for(const [mesh,isCustom] of [[original,false],[custom,true],[custom,true],[original,false]]){
    actor.submit(mesh,pose,9,isCustom);actor.draw(uniforms);
  }
  assert.equal(uploads.length,6);assert.equal(freed.length,6);assert.equal(palette.length,4);
  assert.deepEqual(offsets,[[.5,.3],[-1,0],[-1,0],[.5,.3]]);
+ assert.deepEqual(mouths,[[.85,.1],[0,0],[0,0],[.85,.1]]);
+ assert.deepEqual(palms,Array(4).fill([.7,.3]));
  assert.ok(draws.every(([count,type])=>count===3&&type===gl.UNSIGNED_SHORT));
  actor.retire();actor.retire();assert.equal(freed.length,9);
 });

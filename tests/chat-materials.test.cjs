@@ -27,6 +27,10 @@ test('share inbox preserves an existing draft and never submits it',()=>{
  assert.equal(env.draft('Из браузера',[{path:'file.pdf'}]),true);
  assert.equal(input.value,'Уже написано\nИз браузера');
  assert.equal(env.attachments.length,1);
+ for(let i=1;i<20;i++)env.attachments.push({path:'test-'+i});
+ assert.equal(env.draft('',[{path:'file.pdf'},{path:'file.pdf'}]),true);
+ assert.equal(env.attachments.length,20);
+ assert.equal(env.draft('Лишнее',[{path:'too-many.pdf'}]),false);
  env.threadSwitching=true;
  assert.equal(env.draft('Не тот чат'),false);
  assert.equal(input.value,'Уже написано\nИз браузера');
@@ -49,4 +53,19 @@ test('history shows one photo for a path and its matching localImage',()=>{
  const path='/sdcard/Documents/Codex/город (1).png';
  const content=[{type:'text',text:'Где это?\n\nФайлы на телефоне:\n'+path},{type:'localImage',path}];
  assert.equal(env.userHistoryText(content),'Где это?\n![Фото]('+path+')');
+});
+
+test('only paired, game-generated instructions are removed when displaying chat history',async()=>{
+ const {townMessage}=await import('../app/src/main/assets/home/town-chat.mjs');
+ const token='00000000-0000-0000-0000-000000000001';
+ const {text}=townMessage('Что делаешь?',token,{location:'Кафе',nearby:[{id:81,use:'sit'}]});
+ const seen=[];
+ const env={document:{createDocumentFragment:()=>({})},$:()=>({replaceChildren(){}}),scrollToLatest(){},message:t=>seen.push(t)};
+ vm.runInNewContext(source.slice(source.indexOf('function userHistoryText('),source.indexOf('const missingThread=')),env);
+ const items=[{type:'userMessage',content:[{type:'text',text}]},{type:'agentMessage',text:'Сижу. [town '+token+' 81 sit]'}];
+ env.history({turns:[{items}]});
+ assert.deepEqual(seen,['Что делаешь?','Сижу.']);
+ const regular='Код [Дом Евы, игровой снимок] {"location":"Дом"}';
+ assert.equal(env.userHistoryText([{type:'text',text:regular}]),regular);
+ assert.equal(items[0].content[0].text,text);
 });

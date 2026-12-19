@@ -38,34 +38,69 @@ body.eva-pet-chat #eva-pet-work-cards {display:block;flex:none;max-height:32%;ov
 #eva-pet-work-cards button {margin:3px 8px 0 0;max-width:100%;overflow-wrap:anywhere;min-height:40px;}
 #eva-pet-header #eva-pet-games-launcher {width:auto;min-width:46px;min-height:44px;padding:0 8px;font-size:14px;font-weight:650;color:#ddcaff;}
 @media(max-width:350px){#eva-pet-header{gap:2px;padding-inline:7px;}}
-#eva-pet-games {box-sizing:border-box;width:100%;max-width:100%;height:100%;max-height:100%;margin:0;padding:0;border:0;border-radius:20px;background:#16252b;color:#f2f6f4;overflow:auto;font:15px/1.4 system-ui,sans-serif;}
-#eva-pet-games::backdrop {background:#16252b;}
-#eva-pet-games .game-bar {display:flex;align-items:center;gap:6px;justify-content:space-between;padding:6px 14px;border-bottom:1px solid #56486f;}
-#eva-pet-games h2 {font-size:19px;margin:0;letter-spacing:-.02em;}
+#eva-pet-games {box-sizing:border-box;width:100%;max-width:100%;height:100%;max-height:100%;margin:0;padding:0;border:0;border-radius:20px;background:radial-gradient(ellipse at 90% 15%,#352853,transparent 65%),#19162b;color:#f7f1ff;overflow:auto;overscroll-behavior:contain;font:15px/1.4 system-ui,sans-serif;}
+#eva-pet-games::backdrop {background:#19162b;}
+#eva-pet-games .game-bar {position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:6px;justify-content:space-between;padding:6px 12px;border-bottom:1px solid #56486f;background:#28213e;}
+#eva-pet-games h2 {font-size:18px;margin:0;line-height:1.15;letter-spacing:-.02em;overflow-wrap:anywhere;}
 #eva-pet-games h2:focus {outline:none;}
-#eva-pet-games button {min-height:44px;min-width:44px;color:inherit;font:inherit;touch-action:manipulation;cursor:pointer;}
+#eva-pet-games button {min-height:48px;min-width:48px;color:inherit;font:inherit;touch-action:manipulation;cursor:pointer;border:0;box-sizing:border-box;}
+#eva-pet-games button[hidden] {display:none!important;}
+#eva-pet-games button:disabled {cursor:default;}
 #eva-pet-games button:focus-visible {outline:3px solid #f6cc80;outline-offset:-3px;}
-#eva-pet-games .game-close,#eva-pet-games .game-actions button {padding:8px 12px;background:#3b315a;border-radius:11px;}
+#eva-pet-games .game-close,#eva-pet-games .game-actions button {padding:8px 12px;background:#40365e;border-radius:11px;white-space:nowrap;flex:none;}
 #eva-pet-games .game-stage {display:grid;gap:12px;padding:14px;}
-#eva-pet-games .game-entry {width:100%;display:flex;align-items:center;gap:16px;padding:12px 14px;text-align:left;border:1px solid #514568;background:linear-gradient(120deg,#334e4e,#25383f);border-radius:16px;}
-#eva-pet-games .game-entry img {width:48px;height:52px;object-fit:contain;}
+#eva-pet-games .game-entry {--tone:#d9b8ff;--pad:#58466e;width:100%;display:flex;align-items:center;gap:12px;padding:14px 12px;text-align:left;border:1px solid #bca3ed40;background:linear-gradient(110deg,#3b305a,#29233f);border-radius:18px;}
+#eva-pet-games .game-entry:nth-child(2) {--tone:#9eebd9;--pad:#335862;}
+#eva-pet-games .game-entry:nth-child(3) {--tone:#ffce9d;--pad:#64485b;}
+#eva-pet-games .game-entry::after {content:"";flex:none;margin-left:auto;margin-right:3px;width:7px;height:7px;transform:rotate(45deg);border:solid var(--tone);border-width:2px 2px 0 0;}
+#eva-pet-games .game-entry img {width:52px;height:52px;box-sizing:border-box;flex:none;object-fit:contain;padding:7px;background:var(--pad);border-radius:14px;}
+#eva-pet-games .game-entry span {min-width:0;overflow-wrap:anywhere;}
 #eva-pet-games .game-entry strong {display:block;font-size:17px;}
-#eva-pet-games small {font-size:13px;color:#d6e6df;margin-top:3px;}
-#eva-pet-games .game-status {margin:0;color:#e4eeeb;min-height:2.7em;}
+#eva-pet-games small {display:block;font-size:14px;color:#d9d0ef;margin-top:3px;}
+#eva-pet-games .game-status {margin:0;color:#e9e0ff;min-height:2.8em;}
 #eva-pet-games .pocket-board {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
-#eva-pet-games .pocket-tile {height:clamp(52px,18dvh,84px);display:grid;place-items:center;border-radius:10px 10px 21px 21px;border:1px dashed #bd9a8e;background:#563d42;color:#f6e3d8;font-weight:bold;}
-#eva-pet-games .pocket-tile.shown {background:#385356;border-style:solid;border-color:#839995;}
+#eva-pet-games .pocket-tile {height:clamp(52px,18dvh,84px);display:grid;place-items:center;border-radius:10px 10px 21px 21px;border:1px dashed #ceb9e7;background:linear-gradient(#624b89 14%,#493966 15%,#473568);color:#f6eaff;font-weight:bold;}
+#eva-pet-games .pocket-tile.shown {background:#584575;border-style:solid;border-color:#d6b3ff;}
 #eva-pet-games .pocket-tile img {height:40px;max-width:75%;object-fit:contain;}
-#eva-pet-games .pocket-tile.found {opacity:.75;border-color:#a7e6c7;}
+#eva-pet-games .pocket-tile.found {opacity:.85;border-color:#a7e6c7;background:#335456;}
 #eva-pet-games .volley-court {border:1px solid #6e8e81;border-radius:18px;display:grid;justify-items:center;align-content:center;gap:9px;height:clamp(100px,38dvh,185px);background:linear-gradient(160deg,#385c54,#243939);overflow:hidden;}
 #eva-pet-games .volley-court img {height:48px;width:48px;object-fit:contain;}
+#eva-pet-games .volley-court.returned {background:linear-gradient(160deg,#325d54,#23463e);border-color:#a7e6c7}
+#eva-pet-games :is(.pocket-tile,.volley-court).missed {background:#663f55;border-color:#ffc1ab}
 #eva-pet-games .volley-court.waiting img {opacity:.4;}
 #eva-pet-games .volley-court.flying {background:#b2f3d2;color:#183732;}
-#eva-pet-games .volley-court.flying img {animation:eva-serve .48s ease-out;}
-@keyframes eva-serve {from{transform:translateX(-65px) rotate(-100deg) scale(.65);}to{transform:none;}}
-@media(prefers-reduced-motion:reduce){#eva-pet-games .volley-court.flying img {animation:none;}}
 #eva-pet-games .game-actions {display:flex;gap:10px;flex-wrap:wrap;}
-#eva-pet-games .game-actions .game-primary {background:#c6acff;color:#211838;font-weight:650;}
+#eva-pet-games .game-stage .game-primary {background:#c6acff;color:#211838;font-weight:650;border-radius:12px;}
+#eva-pet-games .game-stage .game-primary:disabled {background:#3f355a;color:#ddd2f6;}
+#eva-pet-games .memory-row {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;}
+#eva-pet-games .memory-key {display:grid;justify-items:center;align-content:center;gap:8px;min-height:100px;border-radius:15px;padding:8px 2px;border:1px solid #665883;background:#362f50;font-size:14px;}
+#eva-pet-games .memory-key img {width:42px;height:42px;object-fit:contain;}
+#eva-pet-games .memory-key:disabled {opacity:.65;}
+#eva-pet-games .memory-key.lit,#eva-pet-games .memory-key:enabled:active {background:#b4edda;color:#152139;opacity:1;border-color:#e4fff2;}
+@media(prefers-reduced-motion:no-preference) {
+  #eva-pet-games .volley-court.flying img {animation:eva-serve .48s ease-out;}
+  #eva-pet-games .pocket-tile.shown img {animation:eva-pocket .28s ease-out;}
+  #eva-pet-games .pocket-tile.found {animation:eva-pair .42s ease-out}
+  #eva-pet-games .pocket-tile.missed {animation:eva-miss .32s ease-out}
+  #eva-pet-games .volley-court.returned img {animation:eva-return .54s ease-in-out}
+  #eva-pet-games .memory-key.lit img {animation:eva-cue .55s ease-in-out;}
+  #eva-pet-games .game-entry {transition:transform .12s;}
+  #eva-pet-games .game-entry:active {transform:scale(.975);}
+}
+@keyframes eva-pair {30%{transform:translateY(-4px) scale(1.035)}72%{transform:translateY(1px)}}
+@keyframes eva-miss {25%{transform:translateX(-3px)}60%{transform:translateX(3px)}}
+@keyframes eva-return {10%{transform:scale(1.16,.83)}60%{transform:translate(65px,-24px) rotate(140deg) scale(.5);opacity:0}61%{transform:translateY(7px) scale(.8);opacity:0}100%{transform:none;opacity:1}}
+@keyframes eva-serve {from{transform:translateX(-65px) rotate(-100deg) scale(.65);}55%{transform:translate(-17px,-10px) rotate(-30deg);}to{transform:none;}}
+@keyframes eva-pocket {from{transform:translateY(7px) rotate(-10deg) scale(.6);}65%{transform:translateY(-2px) rotate(4deg) scale(1.08);}to{transform:none;}}
+@keyframes eva-cue {42%{transform:translateY(-5px) scale(1.1);}}
+@media(max-width:305px){
+  #eva-pet-games .game-stage {padding:10px;gap:9px;}
+  #eva-pet-games .game-bar {padding-inline:7px;}
+  #eva-pet-games .game-close {padding-inline:8px;}
+  #eva-pet-games .game-entry {gap:9px;padding:8px 10px;}
+  #eva-pet-games .game-entry img {height:44px;width:44px;}
+  #eva-pet-games .memory-key {font-size:13px;}
+}
 
 .eva-mini-presence { display:flex; width:24px; height:24px; flex:0 0 auto; gap:2px;
   align-items:center; justify-content:center; color:#a4dfce; border-radius:50%; background:#223e43; }
@@ -92,9 +127,9 @@ body.eva-pet-chat #eva-pet-work-cards {display:block;flex:none;max-height:32%;ov
 }
 
 #eva-screen-actions{display:none}
-body.eva-pet-compose:not(.eva-voice-session) #eva-screen-actions{display:flex;flex:none;gap:6px;overflow-x:auto;padding:2px 6px;scrollbar-width:none}
-#eva-screen-actions button{flex:none;padding:4px 10px;min-height:38px;border:1px solid #564b71;border-radius:16px;background:#302845;color:#fff;font-size:13px}
-#eva-screen-actions button[aria-pressed=true]{background:#503f78}
+#eva-screen-actions button{min-width:0;padding:4px 6px;min-height:48px;border:1px solid #675885;border-radius:12px;background:#392f52;color:#f8f2ff;font-size:14px;overflow-wrap:anywhere;touch-action:manipulation}
+#eva-screen-actions button[aria-pressed=true]{background:#ffcf94;border-color:#ffe9cd;color:#3a261c;font-weight:650}
+#eva-screen-actions button:focus-visible{outline:2px solid #d5bdff;outline-offset:1px}
 #eva-screen-actions button[hidden]{display:none}
 
 #eva-quick-menu,#eva-insert-reply{display:none!important}
@@ -108,14 +143,16 @@ body.eva-pet-compose:not(.eva-voice-session) #eva-pet-header{
 body.eva-pet-compose:not(.eva-voice-session) #eva-pet-header strong{display:block;flex:0 1 auto}
 body.eva-pet-compose:not(.eva-voice-session) #eva-quick-menu,
 body.eva-pet-compose:not(.eva-voice-session) #eva-insert-reply:not([hidden]){
-  display:block!important;width:auto;height:40px;padding:0 8px;font-size:14px;
+  display:block!important;width:auto;height:44px;padding:0 8px;font-size:14px;
 }
+body.eva-pet-compose:not(.eva-voice-session) #eva-quick-menu[aria-expanded=true]{background:#483964}
 body.eva-pet-compose:not(.eva-voice-session) #eva-compose-expand{margin-left:auto}
 body.eva-pet-compose:not(.eva-voice-session) #eva-pet-header button:last-child{margin-left:0}
 body.eva-pet-compose:not(.eva-voice-session) #eva-screen-actions:not([hidden]){
   position:absolute;z-index:10;top:48px;left:8px;right:8px;
-  display:flex;flex-wrap:wrap;gap:6px;padding:10px;background:#263743;
-  border:1px solid #607481;border-radius:14px;box-shadow:0 6px 16px #0005;
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,98px),1fr));
+  gap:7px;padding:9px;background:#261f3c;
+  border:1px solid #655484;border-radius:16px;box-shadow:0 6px 16px #0005;
 }
 #eva-screen-actions[hidden]{display:none!important}
 body.eva-pet-compose:not(.eva-voice-session) #messages-viewport{
@@ -131,8 +168,12 @@ body.eva-pet-compose:not(.eva-voice-session) #eva-pet-work-cards{display:none}
 body.eva-pet-compose:not(.eva-voice-session) #work-indicator{position:relative;inset:auto;transform:none;align-self:stretch;max-width:100%;padding:2px 12px;border:0;border-radius:0;text-align:left;font-size:12px}
 
 body.eva-pet-compose:not(.eva-voice-session) #eva-screen-actions{max-height:calc(100% - 110px);overflow-y:auto}
-body.eva-pet-compose:not(.eva-voice-session) #eva-screen-actions #eva-pet-work-cards{display:block;width:100%;max-height:none}
+body.eva-pet-compose:not(.eva-voice-session) #eva-screen-actions #eva-pet-work-cards{display:block;grid-column:1/-1;width:100%;max-height:none}
 @media(max-width:360px){body.eva-pet-compose:not(.eva-voice-session):has(#eva-insert-reply:not([hidden])) #eva-pet-header strong{display:none}}
+@media(max-width:315px){
+  body.eva-pet-compose:not(.eva-voice-session):has(#eva-insert-reply:not([hidden])) #eva-pet-header .eva-mini-presence{display:none}
+  body.eva-pet-compose:not(.eva-voice-session) #eva-pet-header :is(#eva-quick-menu,#eva-insert-reply){padding-inline:3px;font-size:13px;}
+}
 
 #eva-minimize-chat {
   position:fixed;top:max(4px,env(safe-area-inset-top));right:54px;z-index:6;

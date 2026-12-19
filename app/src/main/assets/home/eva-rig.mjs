@@ -160,11 +160,14 @@ function motor(input,base,posture){
      v.splice(0,3,...target);
    }
  }
- return {right,left,lean:mix(neutral.lean,c.lean,influence),look:mix(neutral.look,c.look,influence),
+ const palms=[name==='wave'?smooth((right[2]+.045)/.48):0,name==='shrug'?smooth((right[2]+.01)/.32):0,
+   name==='yawn'?smooth((left[2]-.14)/.38):0,name==='hairTuck'?smooth((right[2]-.15)/.36):0,
+   name==='ponder'?smooth((right[2]-.16)/.30):0];
+ return {right,left,palms,lean:mix(neutral.lean,c.lean,influence),look:mix(neutral.look,c.look,influence),
    tilt:mix(neutral.tilt,c.tilt,influence),weight:c.weight*influence,index:c.index,space:c.space};
 }
 function blendPose(a,b,t){
- return {right:vMix(a.right,b.right,t),left:vMix(a.left,b.left,t),lean:mix(a.lean,b.lean,t),
+ return {right:vMix(a.right,b.right,t),left:vMix(a.left,b.left,t),palms:a.palms.map((v,i)=>mix(v,b.palms[i],t)),lean:mix(a.lean,b.lean,t),
    look:mix(a.look,b.look,t),tilt:mix(a.tilt,b.tilt,t),weight:mix(a.weight,b.weight,t),index:b.index,space:b.space};
 }
 function locomotion(input){
@@ -215,8 +218,17 @@ function evaluate(input,previous){
    roll+sway*.22,place(pelvis,0,0,.077));
  const neck=place(chest,0,.003,.402);
  const expression=input.expression??{};
- const head=rotate(chest,-motorNow.lean*.37+motorNow.tilt+(expression.y??0)*1.3,
-   motorNow.look+(expression.x??0)*2,roll*.15,neck);
+ // Look up at the close-up camera only within the forward field of view.
+ // A hand near the face or an assigned task has its own head animation.
+ const watching=!input.reduced&&Number.isFinite(input.observerYaw)&&
+    (input.clip==='idle'||input.clip==='wave')&&!input.seat;
+ const turn=watching?angleDelta(yaw,input.observerYaw):0;
+ const focus=watching?1-smooth((Math.abs(turn)-.75)/.81):0;
+ const ease=previous&&!input.reduced?1-Math.exp(-delta*7):1;
+ const gaze={pitch:mix(previous?.gaze?.pitch??0,-.17*focus,ease),
+   yaw:mix(previous?.gaze?.yaw??0,clamp(turn*.68,-.46,.46)*focus,ease)};
+ const head=rotate(chest,-motorNow.lean*.37+motorNow.tilt+(expression.y??0)*1.3+gaze.pitch,
+   motorNow.look+(expression.x??0)*2+gaze.yaw,roll*.15,neck);
  const hair=rotate(chest,p.recline*.045+(1-p.recline)*(-.06-.045*g.w*cos(g.cycle*TAU)),
    motorNow.look*.28,roll*.20+g.w*.055*sin(g.cycle*TAU),neck);
  const frames={pelvis,chest,head,hair},joints={};
@@ -255,28 +267,49 @@ function evaluate(input,previous){
      const n=input.barrier.normal,gap=dot(sub(target,input.barrier.origin),n);
      if(gap<.075)target=add(target,mul(n,.075-gap));
    }
-   const pole=add(add(mul(chest.right,s*.72),mul(chest.front,-.44)),mul(chest.up,-.68));
+   const [waving,shrug,yawning,tucking,thinking]=motorNow.palms;
+   const wave=s===1?waving:0,yawn=s===-1?yawning:0;
+   const tuck=s===1?tucking:0,chin=s===1?thinking:0;
+   const raisedHand=wave+shrug+yawn+tuck*.62+chin*.78;
+   const pole=add(add(mul(chest.right,s*(.72-.43*raisedHand)),mul(chest.front,-.44+.63*raisedHand)),mul(chest.up,-.68-.45*raisedHand));
    const arm=twoBone(shoulder,target,pole,proportions.arm,proportions.forearm,input.barrier);
    frames[side+'Upper']=boneFrame(shoulder,arm.joint,chest.right);
    frames[side+'Lower']=boneFrame(arm.joint,arm.end,chest.right);
    const reach=unit(sub(arm.end,arm.joint));
    // The palm follows the forearm at rest, and lies flatter over a desk.
    let fingers=input.desk?unit(vMix(reach,add(forward,[0,0,-.22]),.82*input.desk.right.reach)):reach;
+   if(wave)fingers=unit(vMix(fingers,add(UP,mul(right,(motorNow.right[0]-.29)*5)),wave));
+   if(shrug)fingers=unit(vMix(fingers,add(mul(right,s*.69),mul(UP,.69)),shrug));
+   if(yawn)fingers=unit(vMix(fingers,add(mul(right,.39),mul(UP,.86)),yawn));
+   // Turn the palm inward at the temple. Following the forearm all the way
+   // here would send the fingertips through the face.
+   if(tuck)fingers=unit(vMix(fingers,add(UP,add(mul(right,-.12),mul(forward,-.24))),tuck));
+   if(chin)fingers=unit(vMix(fingers,add(UP,mul(right,-.36)),chin));
    if(input.barrier){
      const n=input.barrier.normal,gap=dot(sub(arm.end,input.barrier.origin),n);
      const into=Math.min(0,dot(fingers,n)),nearDoor=smooth((.185-gap)/.105);
      fingers=unit(sub(fingers,mul(n,into*nearDoor)),[0,0,-1]);
    }
-   frames[side+'Hand']=boneFrame(arm.end,add(arm.end,fingers),chest.right);
+   frames[side+'Hand']=boneFrame(arm.end,add(arm.end,fingers),tuck?unit(vMix(chest.right,chest.front,tuck)):chest.right);
    joints[side]={hip,knee:leg.joint,ankle:leg.end,shoulder,elbow:arm.joint,hand:arm.end};
  }
- const blinkTime=(tick+1.17)%4.8;
+ // Fast closing, a short hold and a softer reopening. Leave enough time
+ // to sample the closed lid in the close-up camera between idle frames.
+ const blinkTime=t%17.2;
+ const blinkAt=at=>smooth((blinkTime-at+.105)/.105)*(1-smooth((blinkTime-at-.058)/.14));
+ const naturalBlink=Math.max(blinkAt(1.33),blinkAt(5.18),blinkAt(10.49),blinkAt(10.9),blinkAt(14.55));
+ const phase=motorNow.index/(evaClips[input.clip]?.count??1);
+ const eyelids=input.clip==='yawn'?smooth((phase-.28)/.10)*(1-smooth((phase-.65)/.14)):
+   input.clip==='bow'?smooth((phase-.32)/.10)*(1-smooth((phase-.59)/.10)):0;
  const blink=input.clip==='sleep'||input.clip==='nap'?smooth((p.recline-.55)/.35):
-   input.reduced?0:smooth(1-Math.abs(blinkTime-2.5)/.083);
- const face=input.mood==='pleased'||input.mood==='wry'?2:input.mood==='curious'||input.mood==='surprised'?3:0;
- return {time:input.time,yaw,clip:input.clip,clipSeconds:input.clipSeconds??t,motor:motorNow,transition,frames,matrices:pack(frames),joints,
+   input.reduced?0:Math.max(eyelids,naturalBlink);
+ const face=input.mood==='pleased'||input.mood==='wry'||input.clip==='cheer'?2:input.mood==='curious'||input.mood==='surprised'?3:0;
+ const mouth=input.reduced||input.clip==='sleep'||input.clip==='nap'?null:
+   input.clip==='yawn'?[eyelids,.68]:input.mouth;
+ return {time:input.time,yaw,clip:input.clip,clipSeconds:input.clipSeconds??t,motor:motorNow,transition,frames,matrices:pack(frames),joints,mouth,gaze,
    pelvis:root,base,floor,work:input.workTop?place(base,...reachSurface(input,base)):null,station:input.station,
-   head:place(head,0,0,.337),face,blink,bedFloor:p.recline>.55?floor+p.height+.012:-100,
+   head:place(head,0,0,.337),face,blink,palms:[motorNow.palms[0]+motorNow.palms[1]+motorNow.palms[3]*.68,motorNow.palms[1]+motorNow.palms[2]],
+   bedFloor:p.recline>.55?floor+p.height+.012:-100,
    seating:p.amount,recline:p.recline,frame:motorNow.index};
 }
 

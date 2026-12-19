@@ -1,4 +1,31 @@
-export function townChat({note,quip,world,apply,usage,stream}){
+import {speechCues,voiceMotion} from './speech.mjs';
+
+// Replies can arrive after a route change. A matching object number alone
+// is insufficient because furniture ids are shared by the room and the café.
+export function townMessage(message,token,scene){
+ const home=scene.location==='Комната';
+ const context='\n\n['+(home?'Комната':'Дом')+' Евы, игровой снимок] '+JSON.stringify(scene)+
+   '\nЕсли выбираешь одно игровое действие, добавь в самом конце [town '+token+' ID USE] из nearby. Действие выполнится при получении ответа '+(home?'в комнате.':'в городе.');
+ if(message.length+context.length>8000)return {text:message,request:null};
+ const actions=scene.nearby.filter(o=>o.use).map(({id,use})=>({id,use}));
+ return {text:message+context,request:{token,location:scene.location,actions}};
+}
+
+export function townAction(text,request,scene){
+ const suffix=text.match(/\[town ([\da-f-]{36}) ([0-9]+) ([a-zA-Z]+)\]\s*$/);
+ if(!suffix)return {text};
+ const plain=text.slice(0,suffix.index).trim(),id=Number(suffix[2]),use=suffix[3];
+ if(!request||request.token!==suffix[1])return {text:plain||'Эта команда уже неактуальна.'};
+ const selected={text:plain,consume:true};
+ if(request.location!==scene.location)return {...selected,note:'Место изменилось. Действие пропущено.'};
+ const matches=o=>o?.id===id&&o?.use===use;
+ if(!Array.isArray(request.actions)||!request.actions.some(matches)||!scene.nearby.some(matches)){
+   return {...selected,note:'Этого действия сейчас нет рядом.'};
+ }
+ return {...selected,id,use};
+}
+
+export function townChat({note,quip,world,apply,usage,stream,react}){
  const form=document.getElementById('town-compose'),input=form.querySelector('input'),
  mic=form.querySelector('[data-mic]'),send=form.querySelector('[type=submit]'),
  mark=document.getElementById('town-mark'),bubble=document.getElementById('town-answer'),
@@ -7,7 +34,7 @@ export function townChat({note,quip,world,apply,usage,stream}){
  const post=(op,extra={})=>window.Desk?.town?.(JSON.stringify({op,...extra}));
  let active=!document.hidden,open=false,head=null,covered=false,roomBusy=false,pending=null,position=null;
  let status='idle',answer=null,choicePoll=null,words=[],page='',timer=0,spoken=false,ack='',lastDraft='';
- let voiceOptions={rate:1,pitch:.7},phrase=null;
+ let voiceOptions={rate:1,pitch:.7},phrase=null,cues=null,voice=null,animateWords=true;
  input.value=sessionStorage.getItem('townDraft')||'';
  function controls(){send.disabled=!input.value.trim()||!!pending||roomBusy;input.readOnly=!!pending;}
  function draft(){sessionStorage.setItem('townDraft',input.value);controls();}
@@ -17,7 +44,7 @@ export function townChat({note,quip,world,apply,usage,stream}){
   mark.hidden=!visible||!labels[status];form.hidden=!active||covered;
   bubble.hidden=!visible||!page||spoken;
   choices.hidden=!visible||!choicePoll||!!pending;
-  if(!visible||mark.hidden&&form.hidden&&bubble.hidden&&choices.hidden)return;
+  if(!visible||mark.hidden&&bubble.hidden&&choices.hidden)return;
   const vp=window.visualViewport,w=vp?.width||innerWidth,h=vp?.height||innerHeight,
    top=vp?.offsetTop||0,left=vp?.offsetLeft||0;
   const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -45,22 +72,25 @@ export function townChat({note,quip,world,apply,usage,stream}){
   ],{duration:170,easing:'cubic-bezier(.2,.8,.3,1)'});
  }
  function playVoice(id,text,volume,options){
+  voice=voiceMotion(id,options.voiceName==='silero-kseniya'?text.trim():text,options.rate);
   if(options.voiceName==='silero-kseniya')post('synthesize',{...options,id,text,volume});
   else if(window.Desk?.townSpeakVoice)window.Desk.townSpeakVoice(id,text,options.rate,options.pitch,volume,options.voiceName||'');
   else window.Desk?.townSpeak?.(id,text,options.rate,options.pitch,volume);
  }
  function stopPhrase(){
   if(!phrase)return;
-  window.Desk?.stopRoomVoice?.(phrase.id);phrase=null;
+  window.Desk?.stopRoomVoice?.(phrase.id);phrase=voice=null;
  }
  function speakPhrase(text,volume){
-  if(!active||answer||volume<=0)return;
+  if(!active||answer||volume<=0||(!window.Desk?.townSpeak&&!window.Desk?.townSpeakVoice))return false;
   stopPhrase();
   phrase={id:'room-'+crypto.randomUUID(),text,volume};
   playVoice(phrase.id,text,volume,voiceOptions);
+  return true;
  }
  function finish(){
   const id=answer?.id;if(!id)return;
+  voice=cues=null;
   document.querySelector('#speech [data-speaker="15"]')?.style.removeProperty('display');clearTimeout(timer);page='';answer=null;choicePoll=null;choices.replaceChildren();spoken=false;ack=id;layout();post('read',{id});
  }
  function step(){
@@ -72,10 +102,12 @@ export function townChat({note,quip,world,apply,usage,stream}){
    bubble.textContent=page;
    timer=setTimeout(()=>{page='';step();},1100);return;
   }
-  page=candidate;words.shift();layout();timer=setTimeout(step,words.length?135:1700);
+  page=candidate;words.shift();
+  cues=animateWords?speechCues(next,performance.now(),words.length?165:290,{word:true}):null;
+  layout();timer=setTimeout(step,words.length?135:1700);
  }
- function text(){
-  spoken=false;page='';
+ function text(animate=true){
+  spoken=false;page='';voice=cues=null;animateWords=animate;
   // Split unusually long unbroken tokens so a URL can fill successive pages.
   words=(answer.text.match(/\S+/gu)||[]).flatMap(w=>Array.from(w).length>45?w.match(/.{1,22}/gu):[w]);
   step();
@@ -94,6 +126,10 @@ export function townChat({note,quip,world,apply,usage,stream}){
   layout();
  }
  function update(data){
+  if(data.op==='voiceStart'||data.op==='voiceRange'){
+   if(active)voice?.position(data,performance.now());
+   return;
+  }
   if(data.op==='stream'){stream?.(data);return;}
   if('week' in data)usage?.(data.week);
   if(data.op==='state'&&!data.error){
@@ -103,8 +139,9 @@ export function townChat({note,quip,world,apply,usage,stream}){
   if(phrase?.id&&data.id===phrase.id){
    if(data.op==='voiceError'&&voiceOptions.voiceName==='silero-kseniya'&&!phrase.fallback){
     phrase.fallback=true;
+    voice=voiceMotion(phrase.id,phrase.text,voiceOptions.rate);
     window.Desk?.townSpeak?.(phrase.id,phrase.text,voiceOptions.rate,voiceOptions.pitch,phrase.volume);
-   }else phrase=null;
+   }else phrase=voice=null;
    return;
   }
   if(data.op==='mic'){
@@ -120,19 +157,25 @@ export function townChat({note,quip,world,apply,usage,stream}){
    controls();return;
   }
   if(data.op==='spoken'&&answer?.id===data.id){finish();return;}
+  if(data.op==='voiceStop'&&answer?.id===data.id&&spoken){text(false);return;}
   if(data.op==='voiceError'&&answer?.id===data.id&&spoken){note('Озвучка недоступна. Показываю ответ.');text();return;}
   if(!data.status||data.op==='mic')return;
+  if(active&&data.roomBusy&&!roomBusy)react?.('consider');
   roomBusy=!!data.roomBusy;status=data.status;mark.dataset.status=status;
-  mark.textContent=status==='question'?'!':'?';mark.setAttribute('aria-label',labels[status]||'');
+  mark.textContent=status==='question'?'?':status==='done'?'✓':'…';mark.setAttribute('aria-label',labels[status]||'');
   controls();layout();
   if(active&&data.answer&&!answer){
    if(ack===data.answer.id){post('read',{id:ack});return;}
    stopPhrase();answer={...data.answer};
-   const token=sessionStorage.getItem('townActionToken'),match=answer.text.match(/\[town ([a-z0-9-]+) ([0-9]+) ([a-zA-Z]+)\]\s*$/);
-   if(token&&match&&match[1]===token){
-     sessionStorage.removeItem('townActionToken');answer.text=answer.text.slice(0,match.index).trim();
-     const report=apply(Number(match[2]),match[3]);note(report);answer.text=answer.text||report;
-   }
+   let request;
+   try{request=JSON.parse(sessionStorage.getItem('townActionToken'));}
+   catch{sessionStorage.removeItem('townActionToken');}
+   const reply=townAction(answer.text,request,world());
+   if(reply.consume)sessionStorage.removeItem('townActionToken');
+   const report=reply.use?apply(reply.id,reply.use):reply.note;
+   if(report)note(report);
+   else react?.('acknowledge');
+   answer.text=reply.text||report;
    document.querySelector('#speech [data-speaker="15"]')?.style.setProperty('display','none');
    choicePoll=window.EvaQuestions?.parse(answer.text)||null;
    if(choicePoll){showChoices();return;}
@@ -145,10 +188,10 @@ export function townChat({note,quip,world,apply,usage,stream}){
   const message=input.value.trim();
   if(lastDraft!==message){form.dataset.request=crypto.randomUUID();lastDraft=message;}
   pending=form.dataset.request;controls();
-  const token=pending,scene=world();
-  const context='\n\n[Комната Евы, игровой снимок] '+JSON.stringify(scene)+'\nЕсли выбираешь одно игровое действие, добавь в самом конце [town '+token+' ID USE] из nearby. Действие выполнится при получении ответа в комнате.';
-  if(message.length+context.length<=8000){sessionStorage.setItem('townActionToken',token);post('send',{id:pending,text:message+context});}
-  else{sessionStorage.removeItem('townActionToken');post('send',{id:pending,text:message});}
+  const {text,request}=townMessage(message,pending,world());
+  if(request)sessionStorage.setItem('townActionToken',JSON.stringify(request));
+  else sessionStorage.removeItem('townActionToken');
+  post('send',{id:pending,text});
  };
  input.addEventListener('focus',()=>{if(!open){open=true;post('state',{activate:true});}});
  input.oninput=draft;
@@ -174,9 +217,17 @@ export function townChat({note,quip,world,apply,usage,stream}){
   pollTimer=setTimeout(poll,roomBusy||pending?2200:5500);
  }
  poll();
- return {tap,anchor,close,speakPhrase,stopPhrase,refresh:()=>post('state',{activate:true}),get playing(){return !!answer;},get composing(){return open;},active(value){
+ return {tap,anchor,close,speakPhrase,stopPhrase,
+  mouth:t=>!active||covered?null:voice?voice.sample(t):answer&&!choicePoll?cues?.(t):null,
+  refresh:()=>post('state',{activate:true}),get playing(){return !!answer;},get composing(){return open;},active(value){
   if(active===value)return;active=value;
-  if(!value){clearTimeout(pollTimer);clearTimeout(timer);phrase=null;page='';answer=null;spoken=false;pending=null;mic.classList.remove('listening');controls();}
+  if(!value){
+    voice=cues=null;
+    clearTimeout(pollTimer);clearTimeout(timer);phrase=null;page='';answer=null;spoken=false;pending=null;
+    choicePoll=null;choices.replaceChildren();
+    document.querySelector('#speech [data-speaker="15"]')?.style.removeProperty('display');
+    mic.classList.remove('listening');mic.setAttribute('aria-pressed','false');controls();
+  }
   else poll();
   layout();
  }};

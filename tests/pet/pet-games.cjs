@@ -77,10 +77,42 @@ for (let i=0;i<3;i++) { button('Следующая подача').click(); advan
 assert.match(line(),/Отбито 3 из 5/);
 assert.equal(pending,null);
 button('К играм').click();
+button('За мной').click();
+button('Показать порядок').click();
+assert(button('Мяч').disabled);
+assert.match(line(),/1 из 2.*Самолёт/);
+named('Назад к играм').click();
+assert.equal(pending,null);
+button('За мной').click();
+button('Показать порядок').click();
+function showAll(size){
+  for(let i=0;i<size;i++){
+    assert.match(line(),i%2?/Камера/:/Самолёт/);
+    advance();
+    if(i+1<size)advance();
+  }
+  assert.equal(pending,null);
+}
+showAll(2);
+button('Мяч').click();
+assert.match(line(),/другой предмет/);
+assert(button('Мяч').disabled);
+button('Показать ещё раз').click();
+for(let size=2;size<=5;size++){
+  if(size>2)button('Добавить предмет').click();
+  showAll(size);
+  for(let i=0;i<size;i++)button(i%2?'Камера':'Самолёт').click();
+}
+assert.match(line(),/Все пять/);
+button('Ещё раз').click();
+button('Показать порядок').click();
+assert(window.evaPetGameBack());
+assert.equal(pending,null);
+launch.click();
 button('Отбей подачу').click();
 button('Я готова. Начнём?').click();
 document.hidden=true;
 document.dispatchEvent(new Event('visibilitychange'));
 assert.equal(pending,null);
 assert(!document.getElementById('eva-pet-games'));
-console.log('Pet games: pair shuffle/reveal/match, five serves, retry, cancel timers, background and Back passed');
+console.log('Pet games: pair shuffle/reveal/match, five serves, memory rounds, retry, cancel timers, background and Back passed');

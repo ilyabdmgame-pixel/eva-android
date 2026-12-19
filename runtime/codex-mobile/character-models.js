@@ -68,7 +68,11 @@
     const data=await request('/import?'+params,{method:'POST',headers:{'content-type':'application/octet-stream'},body:new Blob([header,src,mesh,atlas,poses,poster])});
     file=null;chosen.textContent='';selection=data.slots[dest[0]];redraw(data);status.textContent='Модель применена.';
   });
-  remove.onclick=()=>run(async()=>{if(!selection)return;redraw(await request('/'+selection,{method:'DELETE'}));status.textContent='Модель удалена.';});
+  remove.onclick=()=>run(async()=>{if(!selection||!confirm('Удалить модель «'+state.names[selection]+'» из библиотеки?'))return;
+    const id=selection;
+    redraw(await request('/'+id,{method:'DELETE'}));
+    localStorage.removeItem('eva-frame:'+id);
+    status.textContent='Модель удалена.';});
   document.addEventListener('eva-use-personal-portrait',()=>{if(state.slots.chat)assign(['chat'],null).then(redraw).catch(e=>{status.textContent=e.message;});});
   request('').then(redraw).catch(e=>{status.textContent=e.message;});locks();
 })();

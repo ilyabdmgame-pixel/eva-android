@@ -4,6 +4,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
 
@@ -15,6 +16,8 @@ final class PetSeatedArt {
     private static final Rect UPPER=new Rect(0,82,48,167),FORE=new Rect(49,82,97,187);
     private final Bitmap atlas,cigarette,smoke;
     private final Paint brush=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+    private final Paint vapor=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path wisp=new Path();
     private final RectF destination=new RectF();
     private final Matrix matrix=new Matrix();
     private final float[] from=new float[6],to=new float[6];
@@ -22,6 +25,10 @@ final class PetSeatedArt {
 
     PetSeatedArt(Bitmap atlas,Bitmap cigarette,Bitmap smoke){
         this.atlas=atlas;this.cigarette=cigarette;this.smoke=smoke;
+        vapor.setStyle(Paint.Style.STROKE);
+        vapor.setStrokeCap(Paint.Cap.ROUND);
+        vapor.setStrokeWidth(2.8f);
+        vapor.setColor(0xffffefdc);
     }
 
     private void sprite(Canvas c,Bitmap ink,Rect tile,float x,float y,float w,float h,float opacity){
@@ -52,6 +59,20 @@ final class PetSeatedArt {
         bone(c,FORE,17,67,17,138,pose.elbowX,pose.elbowY,pose.handX,pose.handY);
     }
 
+    private void steam(Canvas canvas,PetSeat pose){
+        if(pose.steam<.01f)return;
+        for(int i=0;i<2;i++){
+            float f=(pose.steamCycle+i*.5f)%1;
+            float x=-11+i*9+4*PetPlay.sin(f*2),y=-22-16*f;
+            float rise=10+16*f;
+            vapor.setAlpha(Math.round(180*pose.steam*pose.reveal*PetPlay.sin(f)));
+            wisp.rewind();
+            wisp.moveTo(x,y);
+            wisp.cubicTo(x-9,y-rise*.4f,x+10,y-rise*.6f,x,y-rise);
+            canvas.drawPath(wisp,vapor);
+        }
+    }
+
     private void body(Canvas c,Bitmap image,Rect area,float nod){
         if(nod<.015f){
             destination.set(area);
@@ -75,16 +96,18 @@ final class PetSeatedArt {
 
     void draw(Canvas c,Bitmap image,Rect area,PetSeat pose){
         if(pose.activity!=PetSeat.Activity.DOZE&&pose.reveal>0){
+            brush.setAlpha(Math.round(255*pose.reveal));
             bone(c,UPPER,31,0,17,67,175,222,pose.elbowX,pose.elbowY);
             forearm(c,pose);
+            brush.setAlpha(255);
         }
         body(c,image,area,pose.nod);
         if(pose.closeEyes>0||pose.activity==PetSeat.Activity.BOOK&&pose.reveal>0){
             c.save();
             c.translate(pose.nod*.16f,pose.nod*.48f);
             c.rotate(pose.nod*1.20f,160,213);
+            if(pose.activity==PetSeat.Activity.BOOK)sprite(c,atlas,GAZE,146,138,55,31,pose.reveal);
             if(pose.closeEyes>0)sprite(c,atlas,LIDS,146,138,55,31,pose.closeEyes);
-            else sprite(c,atlas,GAZE,146,138,55,31,pose.reveal);
             c.restore();
         }
         if(pose.reveal<=0)return;
@@ -99,6 +122,7 @@ final class PetSeatedArt {
         c.rotate(pose.propAngle);
         if(pose.activity==PetSeat.Activity.TEA){
             sprite(c,atlas,CUP,-22,-22,36,31,pose.reveal);
+            steam(c,pose);
         }else if(pose.activity==PetSeat.Activity.BOOK){
             sprite(c,atlas,BOOK,-9,-32,62,42,pose.reveal);
             if(pose.page>.01f&&pose.lap<.05f){

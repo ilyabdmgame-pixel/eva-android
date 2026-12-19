@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const portrait = require('../runtime/codex-mobile/portrait.js');
+const classify = require('../runtime/codex-mobile/avatar-activity.js');
+const {makeChatPlayer} = require('../runtime/codex-mobile/character-chat.js');
 const icons = require('../runtime/codex-mobile/ui-icons.js');
 
 const base = path.join(__dirname, '../runtime/codex-mobile');
@@ -34,12 +36,40 @@ test('the blink closes before it opens and every wave cel is used in sequence',(
 test('regular chat varies its resting gestures before repeating one',()=>{
   const bag=[];
   const beats=[];
-  for(const sample of [0,.2,.9,.3,.7,0,.1,.2,.5,.95]){
+  for(const sample of [0,.2,.9,.3,.7,0,.1,.2,.5,.95,.1,.1,.7,.5,.2,0]){
     beats.push(portrait.nextIdleBeat(bag,beats.at(-1),()=>sample));
   }
-  assert.equal(new Set(beats.slice(0,5)).size,5);
-  assert.equal(new Set(beats.slice(5)).size,5);
-  assert.notEqual(beats[4],beats[5]);
+  assert.equal(new Set(beats.slice(0,8)).size,8);
+  assert.deepEqual(new Set(beats.slice(8)),new Set(beats.slice(0,8)));
+  assert.notEqual(beats[7],beats[8]);
+});
+
+test('compound reactions use registered face cels and finish within the reply window',()=>{
+  const all=Object.values(portrait.reactions);
+  assert.equal(new Set(all.map(({label})=>label)).size,8);
+  for(const {label,steps,still} of all){
+    assert.ok(steps.length>=2,label);
+    if(still)assert.ok(steps.some(s=>s.face===still),label);
+    let ms=0;
+    for(const {face,hold,amount=1} of steps){
+      assert.ok(portrait.faceName(face)||face==='glance',face);
+      assert.ok(amount>0&&amount<=1,face);
+      assert.ok(hold>0,face);
+      ms+=340+500+hold;
+    }
+    assert.ok(ms<=4500,label);
+  }
+});
+
+test('the portrait reacts to the assistant’s words and keeps quoted text, code and medical terms neutral',()=>{
+  for(const [text,expected] of [
+    ['**Привет!** Я тут.','wave'],['👋','wave'],['Да, точно!','agree'],
+    ['Всё верно.','agree'],['Спокойной ночи!','warm-soft'],['Урааа!','joy'],
+    ['Привет! Очень сочувствую тебе 😄','sad'],['Обнимаю тебя. 🤩','warm-soft'],
+    ['«Привет!» — пример.',null],['> Согласна.\n\nПродолжаю.',null],
+    ['~~~js\nУра!\n~~~\nПовторим.',null],['Если температура, отдохни.',null],
+    ['Новая структура.',null],['Приветствие добавила.',null],['Да, точно ли это нужно?',null],
+  ])assert.equal(classify.emotion(text),expected,text);
 });
 
 test('the breathing, hair and yawn movies contain timed frames and retain transparency',()=>{
@@ -120,4 +150,34 @@ test('speech joins adjacent vowels through weak consonants and rests on punctuat
   assert.equal(speechPose(null,0),null);
   assert.ok(at(0,.01).opening<at(0,.5).opening);
   assert.ok(at(2,.99).opening<at(2,.01).opening);
+});
+
+test('imported character blends survive rapid activity changes and stop on the exact idle pose', async()=>{
+  const {Object3D,AnimationClip,AnimationMixer,NumberKeyframeTrack}=await import('../runtime/codex-mobile/model-vendor/three.module.min.js');
+  const model=new Object3D(),mixer=new AnimationMixer(model),play=makeChatPlayer(mixer);
+  const clips=['Idle','Chat_Read','Chat_Think','Chat_Speak'].map((name,i)=>
+    new AnimationClip(name,1,[new NumberKeyframeTrack('.position[x]',[0,1],[i,i+.25])]));
+  const actions=clips.map(c=>mixer.clipAction(c));
+  const live=()=>actions.filter(a=>a.isRunning());
+  play(clips[0],.1,false);
+  for(const i of [1,2,3,1,3,0]){
+    const previous=model.position.x;
+    play(clips[i],0,false);
+    assert.ok(Math.abs(previous-model.position.x)<1e-6,'jump when interrupting '+clips[i].name);
+    play(clips[i],.065,false);
+    const weight=live().reduce((sum,action)=>sum+action.getEffectiveWeight(),0);
+    assert.ok(Math.abs(weight-1)<1e-6);
+  }
+  assert.ok(live().length>1);
+  play(clips[0],0,true);
+  assert.deepEqual(live(),[actions[0]]);
+  assert.equal(model.position.x,0);
+  play(clips[0],.3,true);
+  assert.equal(model.position.x,0);
+  play(clips[3],.1,false);play(clips[1],.25,false);
+  assert.deepEqual(live(),[actions[1]]);
+  play(clips[1],.08,false,.7);
+  assert.ok(Math.abs(actions[1].time-.7)<1e-6,'late gesture frames should catch up to the tap');
+  play(null,.1,false);
+  assert.equal(live().length,0);
 });

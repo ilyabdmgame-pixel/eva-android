@@ -1,4 +1,5 @@
 import {defaultYaw} from './camera.mjs';
+import {fixtureTop} from './contact.mjs';
 const tau=2*Math.PI;
 export const cameraDefaults=Object.freeze({yaw:defaultYaw,zoom:1});
 export function roomCamera(value) {
@@ -8,6 +9,71 @@ export function roomCamera(value) {
 }
 export function visibleRoomWalls(yaw) {
   return {u:Math.cos(yaw)>-.025,v:Math.sin(yaw)>-.025};
+}
+
+// Size against the diagonal, independent of yaw. Re-fitting each angle fights
+// the user's pinch and makes the walls "breathe" during a rotation.
+export function detailRoomFrame(width,height,side,follow=false) {
+  const span=(side+.40)*Math.SQRT2;
+  const rise=3.12*Math.sqrt(2/3);
+  const compact=height<560;
+  const usable=Math.max(height*.46,height-(compact?132:224));
+  const meters=follow?Math.min(width*.51,usable*.40):
+    Math.min(width*.962/span,usable/(span/Math.sqrt(3)+rise));
+  const offset=(meters*(follow?.77:rise/2)-(compact?4:54))/height;
+  return {scale:meters/width,offset};
+}
+
+export function adjustRoomCamera(pose,action){
+  if(action==='reset')return {...cameraDefaults};
+  const turn=action==='left'?-1:action==='right'?1:0;
+  const step=action==='out'?-1:action==='in'?1:0;
+  return roomCamera({yaw:pose.yaw+turn*Math.PI/4,zoom:pose.zoom+step*.15});
+}
+
+// A sightline rises 1 / sqrt(2) metres for every metre along the floor.
+// Intersect the ray with the furniture footprint to estimate which part of
+// the actor is hidden. The small margin also protects the sides of the face.
+function obstruction(actor,yaw,items,margin){
+ const du=Math.cos(yaw),dv=Math.sin(yaw);
+ let highest=0;
+ for(const {o,height} of items){
+   let near=0,far=Infinity;
+   for(const [delta,x,width] of [[du,o.u-actor.u,o.w],[dv,o.v-actor.v,o.d]]){
+     if(Math.abs(delta)<1e-8){
+       if(x>margin||x+width<-margin){far=-1;break;}
+       continue;
+     }
+     const a=(x-margin)/delta,b=(x+width+margin)/delta;
+     near=Math.max(near,Math.min(a,b));far=Math.min(far,Math.max(a,b));
+   }
+   if(near<=far)highest=Math.max(highest,height-near*Math.SQRT1_2);
+ }
+ return highest;
+}
+
+// Pick a clear angle once on entering follow mode. Leave the user's orbit,
+// saved overview, and all subsequent manual rotations alone.
+export function followAngle(yaw,actor,fixtures,seat){
+ if(seat?.sleep)return yaw;
+ const items=fixtures.filter(o=>o.solid!==false&&o.kind!=='shower'&&o.id!==seat?.id)
+   .map(o=>({o,height:fixtureTop(o)})).filter(item=>item.height>1.2);
+ // Prioritise a clear face, then torso. A blocked leg only warrants one
+ // step to the side. Never turn for low furniture or transparent glass.
+ const score=angle=>{
+   const hidden=obstruction(actor,angle,items,.09);
+   if(hidden>(seat?1.06:1.32))return 8;
+   if(hidden>.76)return 4;
+   return obstruction(actor,angle,items,0)>.34?1:0;
+ };
+ let best=yaw,cost=score(yaw);
+ for(const step of [-1,1,-2,2,-3,3,4]){
+   const turn=Math.abs(step)*.75;
+   if(turn>=cost)break;
+   const angle=yaw+step*Math.PI/4,value=score(angle)+turn;
+   if(value<cost){best=angle;cost=value;}
+ }
+ return best===yaw?yaw:roomCamera({yaw:best}).yaw;
 }
 
 export function bindRoomCamera(canvas,{enabled,read,write,releaseTouch}) {

@@ -55,20 +55,7 @@ final class PetOverlay {
     static final String COMPOSER_ANCHOR="petComposerAnchor";
     static final String STOP="ru.eva.envtest.STOP_PET";
     private static final String PREFS="eva_pet";
-    private static final String[] FRAMES={
-        "idle","wave","curious","sit","walk_0","walk_1","walk_2","walk_3","climb","peek","land","smile","point","lean","stretch","doze","climb_a","climb_b","grab","fall",
-        "pocket","book_take","book_read","book_page","book_close","book_store",
-        "cup_hold","cup_raise","cup_sip","cup_lower","wink","yawn",
-        "walk_4","walk_5","walk_6","walk_7",
-        "crawl_down","crawl_a","crawl_b","crawl_up","ladder_hold","ladder_a","ladder_b","ladder_high",
-        "mantle_hang","mantle_pull","mantle_knee","mantle_stand",
-        "mantle_00","mantle_01","mantle_02","mantle_03","mantle_04","mantle_05",
-        "mantle_06","mantle_07","mantle_08","mantle_09","mantle_10","mantle_11",
-        "walk_8","walk_9","walk_10","walk_11"
-    };
-    private static final String[] GENERATED_BANKS={"spring","reach_book","reach_tea","seat_swing",
-        "rope_grip","crawl_step","lean","rise","gait","crawl_fold","gait_mid"};
-    private static final int FRAME_WIDTH=402, FRAME_HEIGHT=540;
+    private static final int FRAME_WIDTH=402, FRAME_HEIGHT=PetFrameIndex.HEIGHT;
     private static final class Frame {
         final Bitmap bitmap;
         final Rect area;
@@ -125,16 +112,14 @@ final class PetOverlay {
     private boolean parked,appHidden,appParkingMove,imePassthrough,imeInset;
     private long nextAppGesture;
     private boolean dockActivities;
-    private int dockGameIndex;
-    private static final PetPlay.Act[] DOCK_GAMES={
-        PetPlay.Act.BALL_SPIN,PetPlay.Act.CAMERA_REVIEW,PetPlay.Act.PLANE_TEST,PetPlay.Act.LEAF_FAN
-    };
 
     private List<PetWindows.Edge> windowEdges=Collections.emptyList();
     private List<PetHomeMap.Box> windowTerrain=Collections.emptyList();
     private final Runnable retryLanding=()->finishDrop(this.left);
     private final Runnable showAfterUnlock=this::sync;
     private final Runnable resize=this::applyDisplayChange;
+    private final Runnable releaseHiddenArt=this::releaseArt;
+    private boolean releasePending;
     private final SensorEventListener gravityListener=new SensorEventListener() {
         @Override public void onSensorChanged(SensorEvent event){
             if(event.values.length<3||sprite==null)return;
@@ -187,6 +172,8 @@ final class PetOverlay {
     }
     private WindowManager.LayoutParams layout;
     private boolean suspended, receiverRegistered, dragging, touched, held, left, atLeft, motionEnabled;
+    private boolean compactMode;
+    private int atlasHeight;
     private int maxX, maxY, x, y, rotation, crossStart, crossEnd, crossStartY, targetX, targetY;
     private int worldWidth,worldHeight,bodyWidth,bodyHeight;
     private PetPlacement surface;
@@ -256,6 +243,21 @@ final class PetOverlay {
         c.getSharedPreferences(PREFS,0).edit().putBoolean("enabled",enabled).apply();
     }
 
+    static boolean compact(Context c){return c.getSharedPreferences(PREFS,0).getBoolean("compact",false);}
+    static void setCompact(Context c,boolean compact){
+        c.getSharedPreferences(PREFS,0).edit().putBoolean("compact",compact).apply();
+    }
+
+    static boolean animations(Context c){return c.getSharedPreferences(PREFS,0).getBoolean("animations",true);}
+    static void setAnimations(Context c,boolean animations){
+        c.getSharedPreferences(PREFS,0).edit().putBoolean("animations",animations).apply();
+    }
+
+    static boolean hasDock(Context c){return c.getSharedPreferences(PREFS,0).contains("dockLeft");}
+    static void resetDock(Context c){
+        c.getSharedPreferences(PREFS,0).edit().remove("dockLeft").remove("dockHeight").apply();
+    }
+
     static boolean anchorsEnabled(Context c) {
         return c.getSharedPreferences(PREFS,0).getBoolean("anchors",false);
     }
@@ -273,20 +275,46 @@ final class PetOverlay {
         if(sprite==null)return;
         if(composerVisible){
             handler.removeCallbacks(next);
+            handler.removeCallbacks(appCheck);
             choreographer.removeFrameCallback(tick);
-        }else if(wasComposerVisible)returnToFloor();
+        }else if(wasComposerVisible){
+            // An app check that fired during the mini-chat ended without
+            // scheduling another one. Restore profile and keyboard tracking.
+            returnToFloor();
+            if(sprite!=null){
+                handler.removeCallbacks(appCheck);
+                handler.post(appCheck);
+                windowsChanged();
+            }
+        }
     }
 
     void sync() {
-        if(!enabled(context)||!Settings.canDrawOverlays(context)||suspended||ru.eva.life.Home.visible()
+        if(destroyed)return;
+        if(!enabled(context)||!Settings.canDrawOverlays(context)){
+            remove();
+            releaseArt();
+            artFailed=false;
+            return;
+        }
+        if(suspended||ru.eva.life.Home.visible()
             ||!power.isInteractive()||keyguard.isKeyguardLocked()) {
             remove();
             return;
         }
+        boolean small=compact(context);
+        boolean animate=animations(context)&&Settings.Global.getFloat(context.getContentResolver(),
+            Settings.Global.ANIMATOR_DURATION_SCALE,1f)>0;
+        if(sprite!=null&&(small!=compactMode||animate!=motionEnabled))remove();
+        compactMode=small;motionEnabled=animate;
+        int targetHeight=PetFrameIndex.targetHeight(dp(PetAppPolicy.normalHeightDp(compactMode)));
+        if(sprite==null&&frames!=null&&atlasHeight!=targetHeight)releaseArt();
+        handler.removeCallbacks(releaseHiddenArt);
+        releasePending=false;
         character.start();
+        if(!requestedAtlas.equals(character.revision()))selectAtlas(character.revision());
         if(sprite!=null)return;
-        if(frames==null){prepareFrames();return;}
-        motionEnabled=Settings.Global.getFloat(context.getContentResolver(),Settings.Global.ANIMATOR_DURATION_SCALE,1f)>0;
+        if(frames==null){prepareFrames(targetHeight);return;}
         try {
             sprite=new Sprite();
             int type=Build.VERSION.SDK_INT>=26?WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY:
@@ -294,7 +322,8 @@ final class PetOverlay {
             physicalDown=PetGravity.DOWN;
             bodyAngle=0;
             turnInAir=null;
-            layout=new WindowManager.LayoutParams(dp(94),dp(126),type,
+            layout=new WindowManager.LayoutParams(dp(PetAppPolicy.normalWidthDp(compactMode)),
+                dp(PetAppPolicy.normalHeightDp(compactMode)),type,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL|
                     WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 PixelFormat.TRANSLUCENT);
@@ -316,21 +345,28 @@ final class PetOverlay {
             platform=dropTarget=null;
             layout.x=x;
             layout.y=y;
-            pose.frame=PetMotion.IDLE;
-            pose.nextFrame=-1;
+            mode=PetMotion.LOOK_AROUND;
+            mood.clear();
+            pose.still(PetMotion.IDLE);
             pose.shiftX=motionEnabled?(atLeft?-1:1):0;
-            pose.shiftY=0;
-            pose.angle=0;
             pose.mirrored=false;
             ladder.attach();
             sprite.setOnApplyWindowInsetsListener((view,insets)->{
                 if(Build.VERSION.SDK_INT>=30){
-                    imeInset=insets.isVisible(android.view.WindowInsets.Type.ime());
+                    boolean visible=insets.isVisible(android.view.WindowInsets.Type.ime());
+                    if(visible!=imeInset){
+                        imeInset=visible;
+                        handler.removeCallbacks(appCheck);
+                        handler.postDelayed(appCheck,160);
+                    }
                     updateImeInteraction(imeInset||EvaAccessibility.petImeVisible());
                 }
                 if(Build.VERSION.SDK_INT>=29)configurationChanged();
                 return insets;
             });
+            // Respect a hidden app profile before drawing even the first frame.
+            boolean checkProfile=anchorsEnabled(context)&&!composerVisible;
+            if(checkProfile)sprite.setVisibility(View.INVISIBLE);
             windows.addView(sprite,layout);
             EvaAccessibility.setPetWindowsListener(this::windowsChanged);
             handler.postDelayed(appCheck,350);
@@ -342,6 +378,12 @@ final class PetOverlay {
             Sprite shown=sprite;
             shown.post(()->{
                 if(sprite!=shown||touched)return;
+                if(checkProfile){
+                    refreshAppScene();
+                    if(sprite!=shown||appHidden)return;
+                    shown.setVisibility(View.VISIBLE);
+                    if(parked){windowsChanged();return;}
+                }
                 PetHomeMap.Box dock=PetHomeMap.dockAt(readHome(),x,layout.width,layout.height,maxY);
                 if(dock!=null){
                     platform=dock;
@@ -395,6 +437,21 @@ final class PetOverlay {
         parked=appParkingMove=false;
         hideSupportMap();
         sizeBodyForDisplay();
+        if(touched&&turn==0){
+            // A navigation bar or the IME can resize the display mid-gesture.
+            // Coordinates relative to the old origin would cause a jump on MOVE.
+            int dx=oldOriginX-contentOriginX,dy=oldOriginY-contentOriginY;
+            fingerX+=dx;fingerY+=dy;
+            rawOriginX-=dx;rawOriginY-=dy;
+            pickupGround=Collections.emptyList();
+            if(held){
+                hood.translate(dx,dy);
+                drawCenterX+=dx;drawCenterY+=dy;
+                position(0,0,setBodyBounds(worldWidth,worldHeight));
+            }else position(x+dx,y+dy,setBodyBounds());
+            if(sprite!=null){sprite.invalidate();windowsChanged();}
+            return;
+        }
         ignoreGravityUntil=SystemClock.uptimeMillis()+650;
         gravity.resetDirection();
         physicalDown=PetGravity.DOWN;
@@ -404,6 +461,7 @@ final class PetOverlay {
         handler.removeCallbacks(hold);
         boolean faceLeft=pose.mirrored;
         touched=dragging=held=false;
+        pickupGround=Collections.emptyList();
         clearHome();
         platform=dropTarget=null;
         leftPlatform=null;
@@ -445,10 +503,21 @@ final class PetOverlay {
         remove();
         if(receiverRegistered)context.unregisterReceiver(displayEvents);
         receiverRegistered=false;
+        releaseArt();
+    }
+
+    private void releaseArt(){
+        handler.removeCallbacks(releaseHiddenArt);
+        releasePending=false;
+        if(sprite!=null)return;
+        // Previously drawn bitmaps may still belong to Android's display list.
+        // Drop references instead of recycling them under the render thread.
         frames=null;
         rearFrames=null;
-        chairBitmap=watchBitmap=personalAtlas=null;
+        hangingBitmap=chairBitmap=watchBitmap=personalAtlas=null;
+        requestedAtlas="";
         playArt=null;
+        airArt=null;
     }
 
     private void measureBounds() {
@@ -491,10 +560,10 @@ final class PetOverlay {
     }
 
     private void sizeBodyForDisplay(){
-        int normalHeight=dp(126);
+        int normalHeight=dp(PetAppPolicy.normalHeightDp(compactMode));
         // Keep scale constant throughout an orientation, including IME animation.
-        bodyHeight=worldWidth>worldHeight?Math.max(1,Math.min(normalHeight,worldHeight/3)):normalHeight;
-        bodyWidth=Math.max(1,Math.round(dp(94)*(bodyHeight/(float)normalHeight)));
+        bodyHeight=PetAppPolicy.bodyHeight(normalHeight,worldWidth,worldHeight);
+        bodyWidth=Math.max(1,Math.round(dp(PetAppPolicy.normalWidthDp(compactMode))*(bodyHeight/(float)normalHeight)));
     }
 
     private boolean setBodyBounds(){
@@ -515,13 +584,13 @@ final class PetOverlay {
         return Math.round(value*density());
     }
 
-    private void prepareFrames(){
+    private void prepareFrames(int targetHeight){
         if(loadingArt||artFailed||destroyed)return;
         loadingArt=true;
         artLoader.execute(()->{
             try{
                 Frame[] back=new Frame[PetLadderMotion.LAST_KEY+1];
-                Frame[] atlas=loadFrames(back);
+                Frame[] atlas=loadFrames(back,targetHeight);
                 Frame contact=atlas[PetAir.CONTACT];
                 PetAirArt flight=new PetAirArt(contact.bitmap,contact.area);
                 Frame fall=atlas[PetMotion.FALL];
@@ -538,6 +607,7 @@ final class PetOverlay {
                 handler.post(()->{
                     if(destroyed)return;
                     loadingArt=false;
+                    atlasHeight=targetHeight;
                     hangingBitmap=hanging;
                     chairBitmap=chairArt;
                     watchBitmap=watchArt;
@@ -592,7 +662,7 @@ final class PetOverlay {
         }
     }
 
-    private Frame[] loadFrames(Frame[] back) throws IOException {
+    private Frame[] loadFrames(Frame[] back,int targetHeight) throws IOException {
         Map<String,Rect> positions=new HashMap<>();
         try(BufferedReader reader=new BufferedReader(new InputStreamReader(
                 context.getAssets().open("eva-pet/frames.tsv"),StandardCharsets.US_ASCII))){
@@ -607,44 +677,36 @@ final class PetOverlay {
                     throw new IOException("Duplicate frame");
             }
         }
-        Frame[] decoded=new Frame[PetMotion.POSE_COUNT];
-        int i=0;
-        for(String frame:FRAMES)decoded[i++]=loadFrame(frame,positions);
-        for(String bank:GENERATED_BANKS){
-            int count=bank.equals("rope_grip")?PetMotion.ROPE_GRIPS:PetMotion.GENERATED_FRAMES;
-            loadBank(decoded,i,bank,0,count,positions);
-            i+=count;
+        String[] names=PetFrameIndex.body();
+        Frame[] decoded=new Frame[names.length];
+        Map<String,Frame> cache=new HashMap<>();
+        BitmapFactory.Options scaled=new BitmapFactory.Options();
+        scaled.inScaled=true;
+        scaled.inDensity=FRAME_HEIGHT;
+        scaled.inTargetDensity=targetHeight;
+        for(int i=0;i<names.length;i++){
+            String name=names[i];
+            Frame frame=cache.get(name);
+            if(frame==null){
+                // Only PetAirArt takes pixel slices. Keep its source in drawing coordinates.
+                frame=loadFrame(name,positions,i==PetAir.CONTACT?null:scaled);
+                cache.put(name,frame);
+            }
+            decoded[i]=frame;
         }
-        loadBank(decoded,PetMotion.WALK_PIVOT,"walk_pivot",0,PetMotion.WALK_PIVOTS,positions);
-        loadBank(decoded,PetMotion.MANTLE_BETWEEN,"mantle_mid",0,PetMotion.MANTLE_INBETWEENS,positions);
-        decoded[PetMotion.ROPE_EDGE]=decoded[PetMotion.MANTLE_LAST];
-        loadBank(decoded,PetMotion.ROPE_EDGE,"rope_edge",1,PetMotion.ROPE_EDGE_KEYS,positions);
-        int last=PetMotion.ROPE_KEYS-1;
-        decoded[PetMotion.ROPE_MOUNT]=decoded[PetMotion.ROPE_EDGE+PetMotion.ROPE_EDGE_KEYS-1];
-        loadBank(decoded,PetMotion.ROPE_MOUNT,"rope_mount",1,last,positions);
-        decoded[PetMotion.ROPE_MOUNT+last]=decoded[PetMotion.ROPE_GRIP];
-        decoded[PetMotion.ROPE_RELEASE]=decoded[PetMotion.ROPE_GRIP];
-        loadBank(decoded,PetMotion.ROPE_RELEASE,"rope_release",1,PetMotion.ROPE_KEYS,positions);
-        decoded[PetMotion.ROPE_BRAKE]=decoded[PetMotion.ROPE_GRIP];
-        loadBank(decoded,PetMotion.ROPE_BRAKE,"rope_brake",1,last,positions);
-        decoded[PetMotion.ROPE_BRAKE+last]=decoded[PetMotion.ROPE_GRIP];
-        decoded[PetMotion.ROPE_RECOVER]=decoded[PetMotion.ROPE_RELEASE+last];
-        loadBank(decoded,PetMotion.ROPE_RECOVER,"rope_recover",1,last,positions);
-        decoded[PetMotion.ROPE_RECOVER+last]=decoded[PetMotion.SPRING];
-        for(int key=0;key<back.length;key++)back[key]=loadFrame("rear_"+(key<10?"0":"")+key,positions);
+        for(int key=0;key<back.length;key++)
+            back[key]=loadFrame(PetFrameIndex.rear(key),positions,scaled);
         return decoded;
     }
 
-    private void loadBank(Frame[] atlas,int base,String bank,int first,int end,Map<String,Rect> positions) throws IOException {
-        for(int k=first;k<end;k++)atlas[base+k]=loadFrame(bank+(k<10?"_0":"_")+k,positions);
-    }
-
-    private Frame loadFrame(String name,Map<String,Rect> positions) throws IOException {
+    private Frame loadFrame(String name,Map<String,Rect> positions,BitmapFactory.Options options) throws IOException {
         Rect bounds=positions.get(name);
         if(bounds==null)throw new IOException("Missing frame "+name);
         try(InputStream file=context.getAssets().open("eva-pet/"+name+".png")){
-            Bitmap bitmap=BitmapFactory.decodeStream(file);
-            if(bitmap==null||bitmap.getWidth()!=bounds.width()||bitmap.getHeight()!=bounds.height())
+            Bitmap bitmap=BitmapFactory.decodeStream(file,null,options);
+            int height=options==null?FRAME_HEIGHT:options.inTargetDensity;
+            if(bitmap==null||bitmap.getWidth()!=PetFrameIndex.scaled(bounds.width(),height)||
+                    bitmap.getHeight()!=PetFrameIndex.scaled(bounds.height(),height))
                 throw new IOException("Incorrect size for "+name);
             return new Frame(bitmap,bounds);
         }
@@ -670,7 +732,8 @@ final class PetOverlay {
         choreographer.removeFrameCallback(tick);
         handler.removeCallbacks(next);
         handler.removeCallbacks(hold);
-        touched=false;
+        touched=dragging=held=false;
+        pickupGround=Collections.emptyList();
         stopGame();
         clearHome();
         surface=null;
@@ -681,6 +744,9 @@ final class PetOverlay {
             catch(IllegalArgumentException ignored) {}
             sprite=null;
         }
+        // Short switches to chat should not reload the whole atlas on every return.
+        if(!destroyed&&frames!=null&&!releasePending)
+            releasePending=handler.postDelayed(releaseHiddenArt,90_000);
     }
 
     private void position(int newX,int newY) {
@@ -1047,7 +1113,7 @@ final class PetOverlay {
     }
 
     private void nextBehavior() {
-        if(sprite==null||touched)return;
+        if(sprite==null||touched||composerVisible)return;
         if(!Settings.canDrawOverlays(context)||keyguard.isKeyguardLocked()||!power.isInteractive()) {
             remove();
             return;
@@ -1151,8 +1217,6 @@ final class PetOverlay {
         appPolicy=appScene==null?PetAppProfiles.AUTO:PetAppProfiles.get(context,appScene.app);
         if(!touched){
             boolean editing=editingInApp();
-            int[] keyboardTarget=editing?appScene.keyboardParking(contentOriginX,contentOriginY,worldWidth,worldHeight,
-                bodyWidth,bodyHeight,x,windowEdges):null;
             boolean hidden=appPolicy==PetAppProfiles.HIDE;
             if(hidden!=appHidden){
                 appHidden=hidden;
@@ -1161,14 +1225,22 @@ final class PetOverlay {
                 else if(!parked)returnFromAppMode();
             }
             if(!hidden){
+                if(sprite==null)return;
+                if(sprite.getVisibility()!=View.VISIBLE)sprite.setVisibility(View.VISIBLE);
                 boolean watch=watchingPlayer();
                 boolean inApp=inApplication();
                 boolean rest=inApp||watch||editing||appPolicy==PetAppProfiles.QUIET;
                 if(rest){
                     int[] dock=appDock();
-                    if(imeInset||EvaAccessibility.petImeVisible())dock[1]=Math.min(dock[1],dp(72));
-                    boolean fixedDock=inApp&&context.getSharedPreferences(PREFS,0).contains("dockLeft");
-                    int[] target=fixedDock?dock:editing&&keyboardTarget!=null?keyboardTarget:inApp&&!watch?dock:appScene.parking(contentOriginX,contentOriginY,worldWidth,worldHeight,
+                    if(imeInset||EvaAccessibility.petImeVisible())
+                        dock[1]=PetAppPolicy.keyboardDockY(dock[1],dp(72),bodyHeight,keyboardTop());
+                    boolean fixedDock=inApp&&hasDock(context);
+                    int[] keyboardTarget=editing?appScene.keyboardParking(contentOriginX,contentOriginY,
+                        worldWidth,worldHeight,bodyWidth,bodyHeight,fixedDock?dock[0]:x,windowEdges):null;
+                    int[] target;
+                    if(keyboardTarget!=null)target=keyboardTarget;
+                    else if(fixedDock||inApp&&!watch)target=dock;
+                    else target=appScene.parking(contentOriginX,contentOriginY,worldWidth,worldHeight,
                         bodyWidth,bodyHeight,watch,x);
                     boolean settledOnChair=editing&&parked&&!appParkingMove&&chair.deployed&&x==target[0];
                     if(settledOnChair&&y!=target[1])position(x,target[1]);
@@ -1269,9 +1341,7 @@ final class PetOverlay {
     private void playDockGame(){
         if(sprite==null||!parked||touched||composerVisible||appHidden)return;
         if(!canDoDockActivities()){displayAppRest();return;}
-        PetPlay.Act act=DOCK_GAMES[dockGameIndex];
-        dockGameIndex=(dockGameIndex+1)%DOCK_GAMES.length;
-        startAct(act,x>maxX/2,false);
+        startAct(games.nextDock(),x>maxX/2,false);
     }
 
     private void displayAppRest(){
@@ -1407,9 +1477,22 @@ final class PetOverlay {
         handler.post(windowRefresh);
     }
 
+    private int keyboardTop(){
+        if(appScene!=null&&!appScene.keyboard.isEmpty())return appScene.keyboard.top-contentOriginY;
+        if(Build.VERSION.SDK_INT>=30&&imeInset){
+            WindowMetrics metrics=windows.getCurrentWindowMetrics();
+            int bottom=metrics.getWindowInsets().getInsets(WindowInsets.Type.ime()).bottom;
+            if(bottom>0)return metrics.getBounds().bottom-bottom-contentOriginY;
+        }
+        return worldHeight;
+    }
+
     private void updateImeInteraction(boolean ime){
-        if(sprite==null||layout==null)return;
-        boolean pass=ime&&(!parked||appParkingMove||held);
+        // Changing FLAG_NOT_TOUCHABLE during a drag cancels the pointer stream.
+        // Re-evaluate the keyboard after shrinking the drag surface on release.
+        if(sprite==null||layout==null||touched)return;
+        boolean pass=ime&&(!parked||appParkingMove||
+            PetAppPolicy.keyboardOccluded(y,layout.height,keyboardTop()));
         boolean alreadyPassing=(layout.flags&WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)!=0;
         if(imePassthrough==ime&&pass==alreadyPassing)return;
         imePassthrough=ime;
@@ -2012,9 +2095,8 @@ final class PetOverlay {
         if(!motionEnabled){
             platform=ground;
             position(x,ground==null?maxY:PetHomeMap.standY(ground,layout.height));
-            pose.frame=PetMotion.IDLE;
-            pose.nextFrame=-1;
-            pose.shiftX=pose.shiftY=0;
+            mode=PetMotion.LOOK_AROUND;
+            pose.still(PetMotion.IDLE);
             if(sprite!=null)sprite.invalidate();
         }else if(y<maxY){
             dropTarget=ground;
@@ -2081,7 +2163,7 @@ final class PetOverlay {
         return moving;
     }
 
-    private void releaseHood(){
+    private void releaseHood(boolean remember){
         updateHeldCenter();
         float cx=x+drawCenterX,cy=y+drawCenterY;
         held=dragging=false;
@@ -2089,7 +2171,7 @@ final class PetOverlay {
         position(Math.round(cx-layout.width/2f),Math.round(cy-layout.height/2f),resized);
         if(sprite!=null){
             if(inApplication()){
-                context.getSharedPreferences(PREFS,0).edit().putBoolean("dockLeft",x<maxX/2)
+                if(remember)context.getSharedPreferences(PREFS,0).edit().putBoolean("dockLeft",x<maxX/2)
                     .putFloat("dockHeight",maxY>0?(float)y/maxY:.5f).apply();
                 parkApp(appDock());
             }else releaseDrag();
@@ -2100,6 +2182,18 @@ final class PetOverlay {
     private int pendingWorkGesture;
     private boolean lastWorkWaiting;
     private long workSignalUntil;
+    private final Runnable fadeWorkSignal=()->{if(sprite!=null)sprite.invalidate();};
+    private final Runnable endWorkSignal=()->{
+        pendingWorkGesture=0;
+        workSignalUntil=0;
+        if(sprite!=null)sprite.invalidate();
+    };
+
+    private boolean showWorkBadge(){
+        return PetAppPolicy.showWorkBadge(appPolicy==PetAppProfiles.AUTO,
+            appHidden||composerVisible||touched||appParkingMove,
+            imeInset||imePassthrough||editingInApp(),watchingPlayer());
+    }
     private static final String[] PLUGGED_LINES={
         "Кормушка в розетке. Обед!", "О, макаронина с током.", "Хвост приставили. Мурчу.",
         "В меню сегодня электричество.", "Подали суп из электронов.", "Тапки к батарее. Греемся."
@@ -2132,14 +2226,17 @@ final class PetOverlay {
     void workNotice(boolean waiting){
         lastWorkWaiting=waiting;
         pendingWorkGesture=waiting?2:1;
-        workSignalUntil=SystemClock.uptimeMillis()+6000;
-        if(sprite!=null){
-            sprite.invalidate();
-            sprite.postInvalidateDelayed(6001);
-        }
+        workSignalUntil=SystemClock.uptimeMillis()+PetAppPolicy.NOTICE_MS;
+        handler.removeCallbacks(fadeWorkSignal);
+        handler.removeCallbacks(endWorkSignal);
+        handler.postAtTime(fadeWorkSignal,workSignalUntil-300);
+        handler.postAtTime(endWorkSignal,workSignalUntil);
+        if(sprite!=null)sprite.invalidate();
     }
 
     private void chat() {
+        handler.removeCallbacks(fadeWorkSignal);
+        handler.removeCallbacks(endWorkSignal);
         pendingWorkGesture=0;
         workSignalUntil=0;
         if(sprite==null||keyguard.isKeyguardLocked())return;
@@ -2149,13 +2246,20 @@ final class PetOverlay {
             .putExtra(COMPOSER_ANCHOR,anchor)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
         if(!composerVisible){
+            // A blocked background launch may never change our presentation.
+            // The chat cancels this fallback itself as soon as it becomes visible.
+            schedule(3000);
+            Sprite sourceSprite=sprite;
             PetAppScene source=EvaAccessibility.petAppScene();
             PetScreenTask task=new PetScreenTask(source==null?"":source.app);
             i.putExtra(PetScreenTask.EXTRA,task.id);
             if(PetScreenTask.enabled(context)){
                 boolean[] launched={false};
                 Runnable open=()->{if(!launched[0]&&PetScreenTask.find(task.id)==task){
-                    launched[0]=true;if(sprite!=null&&!keyguard.isKeyguardLocked())launchChat(i);
+                    launched[0]=true;
+                    if(sprite==sourceSprite&&!touched&&!appHidden&&!composerVisible&&!keyguard.isKeyguardLocked())
+                        launchChat(i);
+                    else PetScreenTask.release(task.id);
                 }};
                 try{
                     EvaAccessibility.screenshot(context,(data,error)->handler.post(()->{
@@ -2172,7 +2276,11 @@ final class PetOverlay {
 
     private void launchChat(Intent i){
         try { context.startActivity(i); }
-        catch(RuntimeException e) { android.util.Log.w("EvaPet","Could not open chat",e); }
+        catch(RuntimeException e) {
+            PetScreenTask.release(i.getStringExtra(PetScreenTask.EXTRA));
+            android.util.Log.w("EvaPet","Could not open chat",e);
+            android.widget.Toast.makeText(context,"Не удалось открыть мини-чат",android.widget.Toast.LENGTH_SHORT).show();
+        }
     }
 
     private final class Sprite extends View {
@@ -2301,8 +2409,39 @@ final class PetOverlay {
         Sprite() {
             super(windowContext);
             setClickable(true);
-            setContentDescription("Ева. Открыть чат");
+            setContentDescription("Ева. Открыть мини-чат");
             setFilterTouchesWhenObscured(true);
+        }
+
+        @Override public CharSequence getAccessibilityClassName(){
+            return android.widget.Button.class.getName();
+        }
+
+        private boolean canMoveDock(){
+            return sprite==this&&parked&&maxX>0&&!appParkingMove&&!composerVisible&&!touched&&
+                !appHidden&&!imeInset&&!imePassthrough&&!editingInApp()&&!watchingPlayer();
+        }
+
+        private int moveDockAction(){
+            return (x<maxX/2?android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT:
+                android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT).getId();
+        }
+
+        @Override public void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo info){
+            super.onInitializeAccessibilityNodeInfo(info);
+            if(workSignalUntil>SystemClock.uptimeMillis()&&showWorkBadge())
+                info.setContentDescription(lastWorkWaiting?"Ева ждёт ответа. Открыть мини-чат":"Ева закончила задачу. Открыть мини-чат");
+            if(canMoveDock())info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
+                moveDockAction(),x<maxX/2?"Переместить Еву вправо":"Переместить Еву влево"));
+        }
+
+        @Override public boolean performAccessibilityAction(int action,android.os.Bundle arguments){
+            if(canMoveDock()&&action==moveDockAction()){
+                context.getSharedPreferences(PREFS,0).edit().putBoolean("dockLeft",x>=maxX/2).apply();
+                refreshAppScene();
+                return true;
+            }
+            return super.performAccessibilityAction(action,arguments);
         }
 
         @Override public WindowInsets onApplyWindowInsets(WindowInsets insets) {
@@ -2335,8 +2474,13 @@ final class PetOverlay {
         @Override public void draw(Canvas canvas){
             super.draw(canvas);
             long remaining=workSignalUntil-SystemClock.uptimeMillis();
-            if(remaining<=0||touched||!appAllowsPlay())return;
+            if(remaining<=0||!showWorkBadge())return;
             float r=dp(9),cx=getWidth()*.72f,cy=Math.max(r+dp(2),getHeight()*.18f);
+            float scale=PetAppPolicy.badgeScale(remaining,motionEnabled);
+            if(motionEnabled&&(scale<1||remaining<=300))postInvalidateOnAnimation();
+            if(scale==0)return;
+            canvas.save();
+            canvas.scale(scale,scale,cx,cy);
             signalPaint.setColor(0xe6111b24);
             canvas.drawCircle(cx,cy,r+dp(2),signalPaint);
             signalPaint.setColor(lastWorkWaiting?0xffffca80:0xff8be1ca);
@@ -2345,6 +2489,7 @@ final class PetOverlay {
             signalPaint.setTextAlign(Paint.Align.CENTER);
             signalPaint.setTextSize(r*1.45f);
             canvas.drawText(lastWorkWaiting?"?":"✓",cx,cy-(signalPaint.ascent()+signalPaint.descent())/2,signalPaint);
+            canvas.restore();
         }
 
         private void drawChair(Canvas canvas,float w,float h,float phase,boolean staging){
@@ -2368,6 +2513,7 @@ final class PetOverlay {
         }
 
         @Override protected void onDraw(Canvas canvas) {
+            if(sprite!=this||frames==null)return;
             long captionDelay=mood.updateCaption(SystemClock.uptimeMillis());
             if(captionDelay>0)postInvalidateDelayed(captionDelay);
             float w=bodyWidth,h=bodyHeight;
@@ -2426,6 +2572,7 @@ final class PetOverlay {
                 int row=PersonalPetPose.row(mode,pose.frame,prank.active()||game!=null||touched,staging,PetChair.sitting(phase));
                 drawPersonal(canvas,w,h,row,now);
                 canvas.scale(w/FRAME_WIDTH,h/FRAME_HEIGHT);
+                if(!touched&&game!=null)playArt.personalEffects(canvas,game,gamePose,gameTime);
                 if(pose.mirrored)canvas.scale(-1,1,201,0);
                 playArt.caption(canvas,mood);
                 canvas.restore();return;
@@ -2553,10 +2700,8 @@ final class PetOverlay {
                     clearHome();
                     surface=null;
                     platform=dropTarget=null;
-                    pose.shiftX=pose.shiftY=0;
-                    pose.angle=0;
-                    pose.frame=PetMotion.CURIOUS;
-                    pose.nextFrame=-1;
+                    mode=PetMotion.LOOK_AROUND;
+                    pose.still(PetMotion.CURIOUS);
                     invalidate();
                     handler.postDelayed(hold,ViewConfiguration.getLongPressTimeout());
                     return true;
@@ -2582,13 +2727,17 @@ final class PetOverlay {
                     handler.removeCallbacks(hold);
                     // UP and CANCEL end the gesture; the last MOVE owns the release position.
                     touched=false;
-                    if(e.getActionMasked()==MotionEvent.ACTION_UP&&!dragging&&!held)return performClick();
-                    if(held)releaseHood();
+                    if(e.getActionMasked()==MotionEvent.ACTION_UP&&!dragging&&!held){
+                        updateImeInteraction(imeInset||EvaAccessibility.petImeVisible());
+                        return performClick();
+                    }
+                    if(held)releaseHood(e.getActionMasked()!=MotionEvent.ACTION_CANCEL);
                     else {
                         pose.frame=PetMotion.IDLE;
                         invalidate();
                         schedule(3300);
                     }
+                    updateImeInteraction(imeInset||EvaAccessibility.petImeVisible());
                     return true;
                 default:
                     return true;

@@ -2,8 +2,34 @@
 const {execFile}=require('child_process'),{promisify}=require('util'),fs=require('fs');
 const exec=promisify(execFile),ROOT=__dirname+'/';
 const action=(script,...args)=>({script,args});
+const telegramName = '(?:telegram|телеграмм?)(?:е)?';
+function telegramCommand(text) {
+ const input=text.trim().replace(/^(?:привет[,!]?\s+)?ева[\s,:!—-]+/iu,'').replace(/^пожалуйста[, ]+/iu,'');
+ if(new RegExp('^открой (?:приложение )?'+telegramName+'[.!?]?$', 'iu').test(input))
+   return action('telegram.py','open');
+ const request = /^(найди|открой|прочитай|напиши|подготовь|отправь)\s+(.+)$/isu.exec(input);
+ if(!request)return null;
+ const verb=request[1].toLowerCase();
+ const telegram=new RegExp('^(?:(?:чат|человека|контакт|сообщение|сообщения|последнее сообщение|последние сообщения|черновик)\\s+)?в\\s+'+telegramName+'(?=\\s|$)\\s*','iu');
+ if(!telegram.test(request[2]))return null;
+ const rest=request[2].replace(telegram,'');
+ const unquote=s=>s.trim().replace(/^«(.*)»$/su,'$1').replace(/^"(.*)"$/su,'$1');
+ if(['напиши','подготовь','отправь'].includes(verb)){
+   const message=/^(?:сообщение\s+)?(?:в (?:чат )?|для |пользователю )?(.+?)(?:\s*:\s*|\s+(?:текст|сообщение)\s+)([\s\S]+)$/iu.exec(rest);
+   if(!message || !message[2].trim())return {error:'Укажи адресата и текст. Например «Отправь в Телеграм @username: Скоро буду!»'};
+   return action('telegram.py',verb==='отправь'?'send':'draft',unquote(message[1]),message[2]);
+ }
+ const query=unquote(rest.replace(/^(?:(?:последнее сообщение|последние сообщения|сообщени[ея])\s+)?(?:из чата |в чате |от |чат |человека |контакт )?/iu,'').replace(/[.!?]$/u,''));
+ if(!query)return {error:'Укажи название чата или @username в Telegram.'};
+ if(verb==='прочитай'){
+   const plural=/^(?:последние\s+)?сообщения\s/iu.test(request[2]) || /^(?:последние\s+)?сообщения\s/iu.test(rest);
+   return action('telegram.py','read',query,plural?'5':'1');
+ }
+ return action('telegram.py',verb==='найди'?'search':'chat',query);
+}
 function parse(text){
  if(typeof text!=='string'||text.length>5000)return null;
+ const tg=telegramCommand(text);if(tg)return tg;
  let t=text.trim().replace(/^(?:привет[,!]?\s+)?ева[\s,:!—-]+/iu,'').replace(/^пожалуйста[, ]+/iu,'').replace(/[, ]+пожалуйста[.!]?$/iu,'').replace(/[.!?]+$/u,'').trim();
  const low=t.toLocaleLowerCase('ru');let m;
  const fixed={
@@ -25,7 +51,7 @@ function parse(text){
  if((m=/^поставь громкость (музыки|звонка|будильника|уведомлений) на (\d+)$/iu.exec(t)))return action('phone.js','volume',{'музыки':'music','звонка':'ring','будильника':'alarm','уведомлений':'notification'}[m[1].toLowerCase()],m[2]);
  return null;
 }
-const allowed=new Set(['phone.js','phone-actions.js','music-control.js','record-audio.py','android-control.js','notes.js','tasks.js']);
+const allowed=new Set(['telegram.py','phone.js','phone-actions.js','music-control.js','record-audio.py','android-control.js','notes.js','tasks.js']);
 async function run(a){if(!allowed.has(a.script))throw Error('Неизвестный сценарий');try{return (await exec(a.script.endsWith('.py')?'/usr/bin/python3':process.execPath,[ROOT+a.script,...a.args],{timeout:150000,maxBuffer:4*1024*1024})).stdout.trim();}catch(e){throw Error(String(e.stderr||e.message).slice(0,1000));}}
 function formatResult(a,result){
  if(result.startsWith('/sdcard/'))return '[Снимок]('+result+')';

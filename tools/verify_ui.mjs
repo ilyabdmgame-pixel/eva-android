@@ -337,6 +337,7 @@ try{
     assert.equal(await room.evaluate('window.testPanel'),'notes');
     await wait(450);await replay?.frame(room,'room');await room.shot('room');
     await verifyRoomTouches(room);
+    await (await import('./verify_room_detail.mjs')).verifyRoomDetail(room,replay);
     const row=title=>room.press(`[...document.querySelectorAll('#content button')].find(b=>b.querySelector('strong')?.textContent===${JSON.stringify(title)})`,title);
     await room.press("document.querySelector('#home-menu')",'Open room settings');
     await row('Комната на весь экран');
@@ -429,6 +430,9 @@ try{
     assert.deepEqual(portrait.errors,[]);
     console.log('Chat rendering, layout and portrait fade passed.');
   }finally{await portrait.close();}
+  const {organizerFixture,verifyOrganizer}=await import('./verify_organizer.mjs');
+  const organizer=await page(devtools,organizerFixture);
+  try{await verifyOrganizer(organizer,chatSite)}finally{await organizer.close()}
 }finally{
   for(const site of [chatSite,homeSite])if(site){site.server.closeAllConnections();site.server.close();}
   if(browser&&browser.exitCode===null&&!browser.signalCode){

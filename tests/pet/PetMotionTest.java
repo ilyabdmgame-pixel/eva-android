@@ -13,25 +13,48 @@ public final class PetMotionTest {
             if(visit%4==0)seen.clear();
             check(seen.add(seat.activity),"all four seated activities before repeating");
             last=seat.activity;
-            float highest=540,page=0,puff=0,closed=0;
+            float highest=540,page=0,puff=0,closed=0,steam=0;
+            int blinks=0;
+            boolean shut=false;
             for(int ms=0;ms<seat.duration;ms+=42){
                 seat.sample(ms);
                 check(seat.activity==last,"the held prop changed during one rest");
                 highest=Math.min(highest,seat.handY);
                 page=Math.max(page,seat.page);puff=Math.max(puff,seat.puff);closed=Math.max(closed,seat.closeEyes);
+                check(seat.steam>=0&&seat.steam<=1&&seat.steamCycle>=0&&seat.steamCycle<1,"steam cycle range");
+                if(seat.activity!=PetSeat.Activity.TEA||seat.handY<195)
+                    check(seat.steam<.05f,"steam on another prop or in front of the face");
+                steam=Math.max(steam,seat.steam);
+                if(!shut&&seat.closeEyes>.9f)blinks++;
+                shut=seat.closeEyes>.9f;
                 for(boolean left:new boolean[]{true,false}){
                     PetMotion.sample(pose,PetMotion.SEATED_PEEK,ms,seat.duration,left);
                     check(pose.mirrored==left&&pose.seatedPivot&&pose.shiftY==0,"seat stays on its ledge when mirrored");
                 }
             }
             switch(seat.activity){
-                case TEA:check(highest<204,"cup reaches her mouth");break;
+                case TEA:check(highest<204&&steam>.9f,"warm cup reaches her mouth");break;
                 case BOOK:check(page>.9f,"painted page turns");break;
                 case SMOKE:check(puff>.8f&&highest<189,"draw and exhale");break;
                 case DOZE:check(closed>.98f,"eyes close while dozing");break;
             }
+            if(seat.activity!=PetSeat.Activity.DOZE)check(blinks>=3,"seated avatar should still blink");
             seat.sample(seat.duration);
-            check(seat.reveal==0&&seat.closeEyes==0&&seat.nod==0,"no prop or bend remains before standing");
+            check(seat.reveal==0&&seat.closeEyes==0&&seat.nod==0&&seat.steam==0,"no prop or bend remains before standing");
+        }
+    }
+
+    private static void verifyTouch(){
+        PetMotion.Pose p=new PetMotion.Pose();
+        for(boolean mirrored:new boolean[]{false,true}){
+            p.frame=PetMotion.SIT;p.seatedPivot=true;p.mirrored=mirrored;
+            p.nextFrame=PetMotion.WALK;p.nearbyFrame=p.blendOrigin=PetMotion.CURIOUS;
+            p.nearbyWeight=p.nearbyFootX=p.blend=p.shiftX=p.shiftY=p.gaitFootX=p.angle=p.airPhase=.5f;
+            p.still(PetMotion.CURIOUS);
+            check(p.frame==PetMotion.CURIOUS&&p.mirrored==mirrored&&!p.seatedPivot,"tap pose and direction");
+            check(p.nextFrame<0&&p.nearbyFrame<0&&p.blendOrigin<0&&p.airPhase<0,"tap interrupts all active frames");
+            check(p.nearbyWeight==0&&p.nearbyFootX==0&&p.blend==0&&p.shiftX==0&&p.shiftY==0&&p.gaitFootX==0&&p.angle==0,
+                "interrupted pose must not carry offsets or blend weights into the next gesture");
         }
     }
 
@@ -168,6 +191,7 @@ public final class PetMotionTest {
     public static void main(String[] args) {
         verifyFlight();
         verifySeatedActivities();
+        verifyTouch();
         for (int mode=0; mode<=PetMotion.PERCH_SIT; mode++) {
             for (int time=-10; time<PetMotion.duration(mode)+50; time+=10) {
                 for (boolean left : new boolean[]{false,true}) {

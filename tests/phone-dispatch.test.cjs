@@ -52,10 +52,11 @@ test('a phone action reaches a single native window and a disconnected receiver 
     return clients.at(-1);
   }
   async function sendAndReply(client){
-    const index=client.arr.length,response=post('/phone/execute',{action:'battery',args:[]});
+    const started=Date.now(),index=client.arr.length,response=post('/phone/execute',{action:'battery',args:[]});
     for(let i=0;i<100&&client.arr.length===index;i++)await delay(20);
     const received=client.arr[index];assert(received);
     assert.equal(received.action,'battery');
+    assert(Number.isSafeInteger(received.expiresAt)&&received.expiresAt>=started+60000&&received.expiresAt<=Date.now()+60000);
     const ack=await post('/phone/result',{id:received.id,result:'synthetic'});assert.equal(ack.status,200);
     assert.equal((await (await response).json()).result,'synthetic');
   }

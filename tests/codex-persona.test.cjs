@@ -207,3 +207,73 @@ test('Codex accepts a correction during an active turn and rejects stale targets
     {code: -32600, message: 'no active turn to steer'});
   await codex.close();
 });
+
+test('automatic effort reaches the local Codex provider on successive turns of one chat', async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'eva-routes-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const requests=[];
+  const server=startResponsesMock(requests);
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>server.close());
+  const codex=await startCodex(dir,'http://127.0.0.1:'+server.address().port+'/v1',t);
+  const {choose}=require('../runtime/codex-mobile/turn-router');
+  const main='gpt-6.3-astra',luna='gpt-6-luna',sol='gpt-6.2-sol';
+  const settings={'eva-codex-model':main,'eva-main-effort':'persistent'};
+  const models=[main,sol,luna].map(model=>({model,defaultReasoningEffort:'medium',
+    supportedReasoningEfforts:['low','medium','high','xhigh','persistent'].map(reasoningEffort=>({reasoningEffort}))}));
+  const {thread}=await codex.rpc('thread/start',{cwd:dir,model:main});
+  let previous=null;
+  for(const [text,model,effort] of [
+    ['Привет!',luna,'low'],['Какая завтра погода?',luna,'medium'],
+    ['Составь план поездки',sol,'medium'],['Проверь код',main,'high'],
+    ['Проверь и исправь код',main,'xhigh'],['Переделай весь сайт с нуля',main,'persistent'],
+    ['Ты тут?',luna,'low'],['Продолжай',main,'persistent']
+  ]){
+    const route=choose({text,previous,models,settings});
+    previous=route.context;
+    await codex.say(thread.id,text,route.options);
+    const sent=requests.at(-1);
+    // Codex carries long-running mode in turn metadata. Its provider's
+    // reasoning.effort can be 'disabled' for a Persistent turn.
+    const meta=JSON.parse(sent.client_metadata?.['x-codex-turn-metadata']||'{}');
+    assert.deepEqual([sent.model,meta.reasoning_effort??sent.reasoning?.effort],[model,effort],text);
+    if(effort!=='persistent')assert.equal(sent.reasoning?.effort,effort);
+  }
+  assert.equal(requests.length,8);
+  await codex.close();
+});
+
+test('real Codex restarts distinguish an empty work thread from a conversation on disk',async t=>{
+  const {createWorkOpener}=require('../runtime/codex-mobile/work-thread');
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'eva-resume-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const requests=[],server=startResponsesMock(requests);
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>server.close());
+  const url='http://127.0.0.1:'+server.address().port+'/v1';
+  const launch=async()=>{
+    const worker=await startCodex(dir,url,t);
+    const open=createWorkOpener(worker.rpc,dir,()=>dir);
+    return {worker,open};
+  };
+  const blank=await launch();
+  const old=await blank.open();
+  assert.equal(await blank.open(),old);
+  await blank.worker.close();
+  const session=await launch();
+  const result=await Promise.all([session.open(),session.open()]);
+  assert.equal(result[0],result[1]);
+  const id=result[0];
+  const saved=JSON.parse(await fs.readFile(path.join(dir,'work-thread.json'),'utf8'));
+  if(id!==old)assert(saved.previousThreads.includes(old));
+  else await session.worker.rpc('thread/resume',{threadId:id});
+  await session.worker.say(id,'Тест рабочего чата',{model:'gpt-5.4'});
+  await session.worker.close();
+  const restored=await launch();
+  assert.equal(await restored.open(),id);
+  const reopened=await restored.worker.rpc('thread/resume',{threadId:id});
+  assert.equal(reopened.thread.id,id);
+  assert(reopened.thread.turns.some(turn=>turn.items.some(item=>item.type==='agentMessage'&&item.text==='Поняла.')));
+  await restored.worker.close();
+  assert.equal(requests.length,1);
+});

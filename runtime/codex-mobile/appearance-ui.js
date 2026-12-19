@@ -171,11 +171,66 @@
     } catch (error) { showStatus(error.message); }
     finally { writingImage = false; updateButtons(); }
   }
+  const expressions=byId('expression-mode');
+  try {
+    const mode=localStorage.getItem('eva-expressions');
+    if(['off','face'].includes(mode))expressions.value=mode;
+  } catch { /* Storage can be unavailable in the WebView. Keep the default. */ }
+  expressions.onchange=()=>{
+    try { localStorage.setItem('eva-expressions',expressions.value); }
+    catch { showStatus('Не удалось сохранить режим реакций на устройстве.'); }
+  };
+
+  // The slot identifier is local. Changing the room or pet model must
+  // not move the chat portrait. Keep the unadjusted canvas as the source.
+  const shift=byId('frame-shift'),scale=byId('frame-scale'),framing=byId('frame-controls');
+  let frameKey='',scroll=0;
+  function paintFrame(){
+    stage.style.setProperty('--chat-head-y',-Number(shift.value)+'%');
+    stage.style.setProperty('--chat-head-scale',String(Number(scale.value)/100));
+    shift.setAttribute('aria-valuetext',shift.value+'%');
+    scale.setAttribute('aria-valuetext',scale.value+'%');
+  }
+  function saveFrame(){
+    paintFrame();
+    try{
+      if(scale.value==='100'&&shift.value==='0')localStorage.removeItem(frameKey);
+      else localStorage.setItem(frameKey,JSON.stringify({scale:scale.value,shift:shift.value}));
+    }catch{showStatus('Не удалось сохранить кадр на устройстве.')}
+  }
+  function finishFrame(){
+    if(framing.hidden)return false;
+    framing.hidden=true;dialog.classList.remove('framing');
+    document.body.classList.remove('eva-framing');
+    dialog.scrollTop=scroll;
+    if(dialog.open)byId('frame-open').focus({preventScroll:true});
+    return true;
+  }
+  document.addEventListener('eva-character-models',event=>{
+    const id=event.detail?.slots?.chat;
+    const key=id?'eva-frame:'+id:'';
+    if(key===frameKey)return;
+    finishFrame();frameKey=key;byId('frame-open').hidden=!key;
+    let saved;
+    try{if(key)saved=JSON.parse(localStorage.getItem(key))}catch{}
+    shift.value=saved?.shift??0;scale.value=saved?.scale??100;paintFrame();
+  });
+  byId('frame-open').onclick=()=>{
+    if(!document.body.classList.contains('eva-model-portrait')||stage.hidden){
+      showStatus('Открой чат с активной 3D-моделью и выключи режим чтения.');return;
+    }
+    scroll=dialog.scrollTop;framing.hidden=false;
+    dialog.classList.add('framing');document.body.classList.add('eva-framing');shift.focus();
+  };
+  shift.oninput=scale.oninput=saveFrame;
+  byId('frame-reset').onclick=()=>{shift.value=0;scale.value=100;saveFrame()};
+  byId('frame-done').onclick=finishFrame;
+  dialog.addEventListener('close',finishFrame);
   byId('appearance-open').onclick = () => {
     showStatus(''); dialog.showModal(); refresh();
   };
   async function finishEditing() {
-    if (writingStyle) return;
+    if (finishFrame() || writingStyle) return;
     if (edited && style.value.trim() !== committed && !await saveStyle(style.value)) return;
     if (!edited || style.value.trim() === committed) { edited = false; dialog.close(); }
   }

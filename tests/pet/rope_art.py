@@ -1,4 +1,8 @@
-"""Verify contacts in the actual RGBA that ships in the APK."""
+"""Verify contacts in the actual RGBA that ships in the APK.
+
+Use --assets-only for the public asset checks without the arm projection module.
+The default also checks projected elbow and wrist angles against the sleeves.
+"""
 from math import atan2,degrees,hypot,pi,sin
 from pathlib import Path
 import sys
@@ -116,6 +120,10 @@ for name,row,last in [('grip_00',140,289),('grip_18',152,276),('brake_00',140,28
     flipped=im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
     assert coat_pixel(flipped.getpixel((401-edge,row))),('mirrored sleeve',name)
 
+if __name__=='__main__' and sys.argv[1:]==['--assets-only']:
+    print('Rope assets: 36 hand passes and shoe clamps, 7 joins, 12 mounting palms, 8 planted toes, sleeve profiles and knuckles.')
+    raise SystemExit(0)
+
 # Probe the actual two projected joints, on both plane orientations, along
 # with pixels inside the sleeve. A wrong elbow branch can keep both hands
 # perfectly anchored and would pass contact-only tests.
@@ -156,4 +164,4 @@ for i in range(36):
 for series in angles.values():
     assert max(abs(a-b) for a,b in zip(series,series[1:]+series[:1]))<21,'elbow snapped across the passing cycle'
 
-print('Rope v0.48: 36 hand passes and shoe clamps, 7 joins, 12 mounting palms, 8 planted toes, independent sleeve profiles and intact knuckles.')
+print('Rope: 36 hand passes and shoe clamps, 7 joins, 12 mounting palms, 8 planted toes, independent sleeve profiles and intact knuckles.')

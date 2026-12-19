@@ -52,6 +52,16 @@ final class PetMood {
         float blink=pulse(time,blinkAt,blinkAt+55,blinkAt+100,blinkAt+185);
         if(blink>0){show(Face.BLINK,blink);return;}
         switch(act){
+            case BUBBLES:
+                if(time<2490)show(Face.FOCUS,pulse(time,470,1040,2180,2490));
+                else if(time<3430)show(Face.CURIOUS,pulse(time,2490,2810,3170,3430));
+                else show(Face.PLEASED,pulse(time,3430,3690,3990,4550));
+                break;
+            case FIREFLY:
+                if(time<1840)show(Face.CURIOUS,pulse(time,280,810,1570,1840));
+                else if(time<3150)show(Face.PLEASED,pulse(time,1840,2120,2790,3150));
+                else show(Face.SURPRISED,pulse(time,3150,3520,3870,4460));
+                break;
             case BALL_SPIN:
             case TORCH_SIGNAL:
             case PLANE_TEST:

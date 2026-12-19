@@ -34,6 +34,6 @@ public class PetStoriesTest {
         stories.advance();
         stories.cancel();
         check(!stories.advance()&&stories.active==null&&stories.beat==0);
-        System.out.println("Six spontaneous stories: deck, three visual beats, readable lines, interruption, cooldown checked");
+        System.out.println(PetStories.Story.values().length+" spontaneous stories: deck, three visual beats, readable lines, interruption, cooldown checked");
     }
 }

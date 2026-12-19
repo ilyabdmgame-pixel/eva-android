@@ -25,6 +25,7 @@ final class TownChat {
  private boolean ttsReady;
  private final AndroidVoices voices=new AndroidVoices();
  private String utterance="";
+ private long playback;
  private Runnable waitingSpeech;
  TownChat(Home activity){
   home=activity;
@@ -131,21 +132,49 @@ final class TownChat {
   }));
  }
  private void play(String id,String text,float rate,float pitch,float volume,String selected){
-  if(!ttsReady||!voices.apply(tts,selected)){event("voiceError","id",id);return;}
+  if(!ttsReady||!voices.apply(tts,selected)){utterance="";event("voiceError","id",id);return;}
   tts.setPitch(Math.max(.5f,Math.min(2f,pitch)));
   tts.setSpeechRate(Math.max(.5f,Math.min(2f,rate)));
   Bundle params=new Bundle();params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME,Math.max(0f,Math.min(1f,volume)));
+  // Engine offsets are relative to each chunk. Only send indices for the
+  // current utterance. Callbacks can arrive on binder threads after a stop.
+  Map<String,int[]> chunks=new HashMap<>();
+  long turn=++playback;
+  int total=text.length();
   tts.setOnUtteranceProgressListener(new UtteranceProgressListener(){
-   public void onStart(String key){}
-   public void onDone(String key){if(key.equals(id))handler.post(()->{if(utterance.equals(id))event("spoken","id",id);});}
-   public void onError(String key){handler.post(()->{if(utterance.equals(id)){utterance="";tts.stop();event("voiceError","id",id);}});}
+   private boolean current(String key){return active&&turn==playback&&id.equals(utterance)&&chunks.containsKey(key);}
+   private void position(String key,int from,int to,boolean range){
+    handler.post(()->{
+     if(!current(key))return;
+     int[] chunk=chunks.get(key);
+     int length=chunk[1]-chunk[0];
+     if(range&&(from<0||to<=from||to>length))return;
+     try{
+      home.townEvent(new JSONObject().put("op",range?"voiceRange":"voiceStart").put("id",id)
+        .put("from",chunk[0]+from).put("to",range?chunk[0]+to:chunk[1]));
+     }catch(JSONException ignored){}
+    });
+   }
+   public void onStart(String key){position(key,0,0,false);}
+   public void onRangeStart(String key,int from,int to,int frame){position(key,from,to,true);}
+   public void onDone(String key){handler.post(()->{
+    if(current(key)&&chunks.get(key)[1]==total){utterance="";event("spoken","id",id);}
+   });}
+   public void onStop(String key,boolean interrupted){handler.post(()->{
+    if(current(key)){utterance="";event("voiceStop","id",id);}
+   });}
+   public void onError(String key){handler.post(()->{
+    if(current(key)){utterance="";if(tts!=null)tts.stop();event("voiceError","id",id);}
+   });}
   });
   int limit=TextToSpeech.getMaxSpeechInputLength()-1;
   for(int start=0;start<text.length();){
    int end=Math.min(start+limit,text.length());
    if(end<text.length()){int word=text.lastIndexOf(' ',end);if(word>start)end=word;}
-   boolean last=end==text.length();
-   if(tts.speak(text.substring(start,end),start==0?TextToSpeech.QUEUE_FLUSH:TextToSpeech.QUEUE_ADD,params,last?id:id+"-"+start)==TextToSpeech.ERROR){tts.stop();event("voiceError","id",id);break;}
+   if(end>start+1&&end<text.length()&&Character.isHighSurrogate(text.charAt(end-1)))end--;
+   String key="town-"+turn+"-"+start;
+   chunks.put(key,new int[]{start,end});
+   if(tts.speak(text.substring(start,end),start==0?TextToSpeech.QUEUE_FLUSH:TextToSpeech.QUEUE_ADD,params,key)==TextToSpeech.ERROR){utterance="";tts.stop();event("voiceError","id",id);break;}
    start=end;
   }
  }

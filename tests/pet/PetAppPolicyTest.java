@@ -5,7 +5,30 @@ import java.util.Arrays;
 final class PetAppPolicyTest {
     public static void main(String[] args){
         chatVisibility();
+        if(!PetAppPolicy.showWorkBadge(true,false,false,false)||
+            PetAppPolicy.showWorkBadge(false,false,false,false)||
+            PetAppPolicy.showWorkBadge(true,true,false,false)||
+            PetAppPolicy.showWorkBadge(true,false,true,false)||
+            PetAppPolicy.showWorkBadge(true,false,false,true))
+            throw new AssertionError("Work feedback must respect private, quiet, video and typing states");
+        if(PetAppPolicy.badgeScale(6000,true)!=0||PetAppPolicy.badgeScale(5000,true)!=1||
+            PetAppPolicy.badgeScale(150,true)!=.5f||PetAppPolicy.badgeScale(150,false)!=1||
+            PetAppPolicy.badgeScale(0,false)!=0)
+            throw new AssertionError("Work feedback animation and reduced-motion expiry");
+        if(PetAppPolicy.normalHeightDp(false)!=126||PetAppPolicy.normalWidthDp(false)!=94||
+            PetAppPolicy.normalHeightDp(true)!=96||PetAppPolicy.normalWidthDp(true)!=72)
+            throw new AssertionError("Default geometry and compact touch size");
+        if(PetAppPolicy.bodyHeight(410,1200,2445)!=410||PetAppPolicy.bodyHeight(410,2445,960)!=320||
+            PetAppPolicy.bodyHeight(312,2445,960)!=312||PetAppPolicy.bodyHeight(410,300,360)!=360)
+            throw new AssertionError("Body scale must fit landscape and compact displays");
         int floor=Math.round(410*PetChair.FLOOR_CONTACT);
+        if(PetAppPolicy.keyboardOccluded(1441-floor,410,1441)||
+           !PetAppPolicy.keyboardOccluded(0,410,180)||
+           PetAppPolicy.keyboardDockY(1040,218,410,572)!=162||
+           PetAppPolicy.keyboardDockY(1040,218,410,200)!=0||
+           PetAppPolicy.aboveEditor(1040,410,1330)!=920||
+           PetAppPolicy.aboveEditor(1040,410,150)!=1040)
+            throw new AssertionError("A dock must clear the keyboard, avoid the editor and never park off screen");
         if(PetAppPolicy.keyboardChairY(2445,410,1441)+floor!=1441||
             PetAppPolicy.keyboardChairY(2445,410,1450)+floor!=1450||
             PetAppPolicy.keyboardChairY(420,360,180)!=-1)

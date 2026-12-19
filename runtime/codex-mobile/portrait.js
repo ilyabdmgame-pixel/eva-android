@@ -16,18 +16,49 @@
   }
   // Overlay the painted lids only on held expressions with both eyes open.
   const blinkFaces=new Set(['warm','curious','thinking','confident','shy','sly','skeptical','sad','pout','confused','annoyed']);
-  const greetings=[
-    {name:'wave',face:'warm',hold:1850},
-    {name:'wink',face:'wink',hold:340},
-    {name:'tease',face:'sly',hold:1080},
-    {name:'blush',face:'shy',hold:1220}
-  ];
+  // Holds begin on the painted key, so late atlas decoding never skips a punchline.
+  const reactions={
+    agree:{label:'Кивает',steps:[
+      {face:'warm',amount:.68,hold:390},{face:'warm',hold:680}
+    ]},
+    peek:{label:'Присматривается',still:'curious',steps:[
+      {face:'glance',hold:390},{face:'curious',hold:880}
+    ]},
+    chuckle:{label:'Хихикает',steps:[
+      {face:'laugh',hold:740},{face:'joy',amount:.85,hold:660}
+    ]},
+    doubt:{label:'Не верит',still:'skeptical',steps:[
+      {face:'surprised',amount:.83,hold:320},{face:'skeptical',hold:950}
+    ]},
+    mischief:{label:'Дразнится',still:'wink',steps:[
+      {face:'sly',hold:550},{face:'wink',hold:260},{face:'warm',amount:.75,hold:440}
+    ]},
+    delight:{label:'Восхищается',steps:[
+      {face:'excited',hold:820},{face:'joy',hold:700}
+    ]},
+    exhale:{label:'Выдыхает',steps:[
+      {face:'relieved',hold:750},{face:'warm',amount:.78,hold:770}
+    ]},
+    doze:{label:'Клюёт носом',steps:[
+      {face:'tired',hold:1000},{face:'surprised',amount:.82,hold:490}
+    ]}
+  };
+  const tapPoses={
+    wave:{face:'warm',hold:1850},wink:{face:'wink',hold:340},
+    tease:{face:'sly',hold:1080},blush:{face:'shy',hold:1220}
+  };
+  const greetings=['wave','wink','tease','blush','chuckle','peek','mischief','delight'];
+  const replyReactions={wave:'wave',agree:'agree',curious:'peek',laugh:'chuckle',excited:'delight',tired:'doze',
+    relieved:'exhale',skeptical:'doubt',sly:'mischief'};
   const idleBeats = {
     glance: {face:'glance', amount:1, hold:1050},
     nod: {face:'warm',amount:.34,hold:940},
     smile: {face:'warm', amount:.52, hold:1450},
     settle: {hold:1700},
-    tilt: {hold:1320}
+    tilt: {hold:1320},
+    ponder: {face:'thinking',amount:.56,hold:1620},
+    listen: {face:'curious',amount:.64,hold:1350},
+    soften: {face:'warm',amount:.72,hold:1770}
   };
   const gestureTime=Object.freeze({hair:3200,yawn:3600});
   function nextIdleBeat(bag, previous, random=Math.random){
@@ -82,16 +113,20 @@
     }
     function setFrame(node,key,index,columns,rows){
       if(node.dataset.cel===key&&Number(node.dataset.frame)===index&&!node.hidden)return;
-      node.style.backgroundImage=`url("/avatar/cel-${key}.webp")`;
+      if(node.dataset.cel!==key){
+        node.style.backgroundImage=`url("/avatar/cel-${key}.webp")`;
+        node.dataset.cel=key;
+      }
       node.style.backgroundPosition=`${(index%columns)*100/(columns-1)}% ${Math.floor(index/columns)*100/(rows-1)}%`;
-      node.dataset.cel=key;node.dataset.frame=String(index);node.hidden=false;
+      node.dataset.frame=String(index);if(node.hidden)node.hidden=false;
     }
     let requested='', requestedAmount=1, override='', current='', position=0, goal=0, faceAt=0, blinkStarted=null, waveStarted=null;
     let frame=0, lastTick=-Infinity, serial=0, blinkId=0, waveId=0, wavePending=false, stillTimer=null;
     let idleTimer=null, blinkTimer=null, idle='', lastIdle='', lastTyping=-Infinity, doubleBlink=false;
     let gesture='', gestureStill=false, gestureImage=null, pendingGesture=null, gestureTimer=null, nextGestureAt=0, lastGesture='';
-    let previewBlinkPending=false;
+    let previewBlinkPending=false, reduced=motion.matches;
     let greeting=null, greetingTimer=null, tapCount=0, tappedAt=-Infinity;
+    const previewing=()=>document.body.classList.contains('avatar-preview-active');
     function endGreeting(){
       clearTimeout(greetingTimer);greetingTimer=null;greeting=null;
       delete stage.dataset.greeting;delete stage.dataset.greetingHeld;
@@ -99,25 +134,51 @@
     function releaseGreeting(){
       endGreeting();cancelWave();sync();
     }
+    function advanceGreeting(){
+      const next=greeting.index+1;
+      if(motion.matches||next>=greeting.steps.length){releaseGreeting();return;}
+      greeting.index=next;
+      delete stage.dataset.greetingHeld;
+      greetingTimer=setTimeout(releaseGreeting,5000);
+      sync();
+    }
+    function holdGreeting(){
+      const step=greeting?.steps[greeting.index];
+      if(!step||step.face!==current||position!==goal||goal<=0||stage.dataset.greetingHeld)return;
+      stage.dataset.greetingHeld='1';
+      clearTimeout(greetingTimer);
+      greetingTimer=setTimeout(advanceGreeting,motion.matches?1400:step.hold);
+    }
+    function play(name,reply=false){
+      if(!visible()||activity()||stage.classList.contains('avatar-speaking'))return false;
+      const reaction=Object.hasOwn(reactions,name)?reactions[name]:null;
+      const steps=reaction?.steps||(Object.hasOwn(tapPoses,name)?[tapPoses[name]]:null);
+      if(!steps)return false;
+      stopIdle();endGreeting();cancelWave();clearBlink();override='';
+      if(motion.matches&&previewing()){
+        override=reaction?.still||steps[0].face;sync();return true;
+      }
+      greeting={steps,index:0,preview:previewing(),reply};
+      stage.dataset.greeting=name;
+      greetingTimer=setTimeout(releaseGreeting,5000);
+      if(name==='wave')wave();
+      else sync();
+      return true;
+    }
     function greet(){
-      if(!visible()||foregroundPose()||document.body.classList.contains('avatar-preview-active'))return;
+      if(!visible()||foregroundPose()||previewing())return;
       const now=performance.now();
       if(now-tappedAt<480)return;
       if(now-tappedAt>45000)tapCount=0;
       tappedAt=now;
-      stopIdle();endGreeting();cancelWave();clearBlink();override='';
-      greeting=greetings[tapCount++%greetings.length];
-      stage.dataset.greeting=greeting.name;
-      // The expression may still be unwinding or waiting for the atlas to decode.
-      // Give it its full hold time only once its final frame is painted.
-      greetingTimer=setTimeout(releaseGreeting,5000);
-      if(greeting.name==='wave')wave();
-      else sync();
-      return true;
+      return play(greetings[tapCount++%greetings.length]);
     }
     const bag=[];
-    const autonomous=()=>visible()&&!motion.matches&&!document.body.classList.contains('avatar-preview-active');
-    const foregroundPose=()=>activity()||stage.matches('.avatar-speaking,.avatar-listening,.avatar-thinking,.avatar-is-happy,.avatar-is-surprised');
+    const autonomous=()=>visible()&&!motion.matches&&!previewing();
+    // A very fast answer can arrive before the minimum thinking time expires.
+    // The final reply already owns the face while that label is settling.
+    const foregroundPose=(reply=false)=>activity()||stage.matches('.avatar-speaking,.avatar-listening,.avatar-is-happy,.avatar-is-surprised')||
+      (!reply&&stage.classList.contains('avatar-thinking'));
     const canIdle=()=>autonomous()&&!foregroundPose()&&!greeting&&!override&&!wavePending&&waveStarted===null;
     const blinkPose=()=>stage.matches('.avatar-is-reading,.avatar-is-working,.avatar-is-searching');
     const blinkReady=()=>!current?!requested&&!override:
@@ -201,14 +262,36 @@
     function reset(){
       endGreeting();stopIdle();clearTimeout(blinkTimer);blinkTimer=null;doubleBlink=false;clearBlink();
       dropBodyArt();showGesture('');nextGestureAt=0;previewBlinkPending=false;
-      clearTimeout(stillTimer);++serial;++waveId;requested=current=override='';position=goal=0;waveStarted=null;wavePending=false;
+      clearTimeout(stillTimer);++serial;++waveId;requested=current='';position=goal=0;waveStarted=null;wavePending=false;
+      if(!previewing())override='';
       face.hidden=lids.hidden=waving.hidden=true;figure.classList.remove('avatar-waving');
+      if(cache.size){
+        cache.clear();
+        for(const node of [face,lids,arm]){
+          node.style.removeProperty('background-image');delete node.dataset.cel;delete node.dataset.frame;
+        }
+      }
       delete stage.dataset.expression;
       cancelAnimationFrame(frame);frame=0;
     }
     function wake(){if(!frame&&visible())frame=requestAnimationFrame(tick);}
+    function syncMotion(){
+      if(reduced===motion.matches)return false;
+      reduced=motion.matches;
+      if(reduced){
+        clearBlink();cancelWave();
+        if(greeting?.preview){
+          const scene=reactions[stage.dataset.greeting];
+          override=scene?.still||greeting.steps[0].face;
+          endGreeting();
+        }
+      }
+      sync();wake();return true;
+    }
     function tick(now){
       frame=0;if(!visible()){reset();return;}
+      // A WebView can expose the new media value before sending change.
+      if(syncMotion())return;
       if(now-lastTick>=1000/fps-.8){
         lastTick=now;
         if(current){
@@ -216,12 +299,11 @@
           const travel=current==='glance'?(goal>position?165:210):(goal>position?500:340);
           const step=motion.matches?1:delta/travel;
           position+=Math.sign(goal-position)*Math.min(step,Math.abs(goal-position));
-          if(position>0){setFrame(face,current,Math.round(ease(position)*lastFace),4,3);stage.dataset.expression=current;}
-          if(greeting?.face===current&&position===1&&goal===1&&!stage.dataset.greetingHeld){
-            stage.dataset.greetingHeld='1';
-            clearTimeout(greetingTimer);
-            greetingTimer=setTimeout(releaseGreeting,greeting.hold);
+          if(position>0){
+            setFrame(face,current,Math.round(ease(position)*lastFace),4,3);
+            if(stage.dataset.expression!==current)stage.dataset.expression=current;
           }
+          if(greeting)holdGreeting();
           if(position===0&&goal===0){
             face.hidden=true;current='';delete stage.dataset.expression;
             if(requested)enter(requested);
@@ -242,12 +324,20 @@
           else{const cel=waveFrame(index);setFrame(arm,'wave',cel,6,4);waving.hidden=false;figure.classList.add('avatar-waving');}
         }
       }
-      if(current&&position!==goal||blinkStarted!==null||waveStarted!==null&&!motion.matches)wake();
+      // Fast taps can cancel a decoded drawing before its very first paint.
+      // A skipped frame still owes the zero-position handoff to requested.
+      if(current&&(position!==goal||goal===0)||blinkStarted!==null||waveStarted!==null&&(!motion.matches||waving.hidden))wake();
     }
     async function enter(name){
       const key=++serial;
       if(!name||!visible())return;
-      try{await artwork(name);}catch{return;}
+      try{await artwork(name);}catch{
+        if(key===serial){
+          requested='';
+          if(greeting)releaseGreeting();
+        }
+        return;
+      }
       if(key!==serial||requested!==name||!visible())return;
       current=name;position=0;goal=requestedAmount;faceAt=performance.now();wake();
     }
@@ -262,7 +352,7 @@
     }
     function sync(){
       if(!visible()){reset();return;}
-      if(greeting&&(foregroundPose()||override||document.body.classList.contains('avatar-preview-active'))){
+      if(greeting&&(foregroundPose(greeting.reply)||override||greeting.preview!==previewing())){
         endGreeting();cancelWave();
       }
       syncBodyArt();
@@ -281,11 +371,15 @@
         if(wavePending||waveStarted!==null)cancelWave();
         choose('');return;
       }
-      const primary=override||greeting?.face||(cl.contains('avatar-is-happy')?'warm':cl.contains('avatar-is-surprised')?'surprised':cl.contains('avatar-thinking')?'thinking':cl.contains('avatar-listening')?'curious':cl.contains('avatar-preview-glance')?'glance':'');
+      const stepPose=greeting?.steps[greeting.index];
+      const primary=override||stepPose?.face||(cl.contains('avatar-is-happy')?'warm':cl.contains('avatar-is-surprised')?'surprised':cl.contains('avatar-thinking')?'thinking':cl.contains('avatar-listening')?'curious':cl.contains('avatar-preview-glance')?'glance':'');
       const beat=idleBeats[idle];
-      choose(primary||beat?.face||'',primary?1:(beat?.amount??1));
+      choose(primary||beat?.face||'',primary?(stepPose?.amount??1):(beat?.amount??1));
+      // Replaying the same held face may not require a single animation frame.
+      if(greeting)holdGreeting();
     }
     async function blink(preview=false){
+      if(preview&&motion.matches&&previewing()&&visible()){override='blink';sync();return;}
       if(preview&&visible()&&!motion.matches&&current&&!requested&&!override){previewBlinkPending=true;return;}
       if(!canBlink()||blinkStarted!==null)return;
       const id=++blinkId;
@@ -304,17 +398,21 @@
       if(id!==waveId||!wavePending||!visible())return;
       wavePending=false;waveStarted=performance.now();wake();if(motion.matches)stillTimer=setTimeout(()=>{cancelWave();sync();},920);
     }
-    function emote(name){override=faceName(name);sync();}
+    function emote(name,faceOnly=false){
+      const reaction=Object.hasOwn(replyReactions,name)?replyReactions[name]:'';
+      if(!faceOnly&&reaction&&!previewing()&&!motion.matches&&!foregroundPose(true)&&play(reaction,true))return;
+      override=name==='wave'||name==='agree'?'warm':faceName(name);sync();
+    }
     function clear(){endGreeting();override='';previewBlinkPending=false;clearBlink();cancelWave();sync();}
     stage.classList.add('avatar-drawn');stage.dataset.portraitRenderer='cels';
     new MutationObserver(sync).observe(stage,{attributes:true,attributeFilter:['class','hidden']});
     new MutationObserver(sync).observe(document.body,{attributes:true,attributeFilter:['class']});
-    motion.addEventListener('change',()=>{if(motion.matches){clearBlink();cancelWave();}sync();wake();});
+    motion.addEventListener('change',syncMotion);
     document.addEventListener('visibilitychange',()=>{document.body.classList.toggle('portrait-suspended',document.hidden);sync();});
     document.addEventListener('eva-personal-portrait',sync);
     document.addEventListener('eva-model-portrait',sync);
     window.addEventListener('pagehide',reset);window.addEventListener('pageshow',sync);sync();
-    return {emote,clear,blink,wave,greet,noticeTyping};
+    return {emote,clear,blink,wave,greet,play,noticeTyping};
   }
   function stockEnabled(){
     const mode=document.documentElement.dataset.evaCustomPortrait;
@@ -373,7 +471,7 @@
     return {row:shape/2,strength:cue.strength,
       opening:cue.strength*(floor+(1-floor)*Math.sin(Math.PI*local))};
   }
-  const api = {speechPose,mount,stockEnabled,faceName,poses,blinkAt,waveFrame,nextIdleBeat,gestureTime,speechTrack,speechCue};
+  const api = {speechPose,mount,stockEnabled,faceName,poses,blinkAt,waveFrame,nextIdleBeat,gestureTime,reactions,speechTrack,speechCue};
   root.EvaPortrait = api;
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(globalThis);

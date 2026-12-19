@@ -1,6 +1,47 @@
 'use strict';
 
 (() => {
+  // A new activity can interrupt a transition, e.g. read -> think -> speak.
+  // Blend from the actual current weights. A third clip must not leave the
+  // other two contributing more than a full pose between them.
+  function makeChatPlayer(mixer) {
+    const weights = new Map();
+    let active = null, reduced = false, elapsed = 0;
+    return (clip, delta, still, position) => {
+      const next = clip ? mixer.clipAction(clip) : null;
+      if (still !== reduced || (!next && active)) {
+        mixer.stopAllAction();
+        weights.clear(); active = null; reduced = still;
+      }
+      if (next !== active) {
+        if (!active || still) {
+          next?.reset().setEffectiveWeight(1).play();
+        } else {
+          for (const action of weights.keys()) weights.set(action,action.getEffectiveWeight());
+          weights.set(active,active.getEffectiveWeight());
+          if (!weights.has(next)) {
+            next.reset().setEffectiveWeight(0).play(); weights.set(next,0);
+          }
+          elapsed = 0;
+        }
+        active = next;
+      }
+      if (weights.size) {
+        elapsed = Math.min(1,elapsed + delta/.22);
+        const t = elapsed*elapsed*(3-2*elapsed);
+        for (const [action,start] of weights) {
+          if (elapsed===1 && action!==active) action.stop();
+          else action.setEffectiveWeight(start + (Number(action===active)-start)*t);
+        }
+        if (elapsed===1) weights.clear();
+      }
+      // The gesture clock is real time. If the renderer skips frames, show
+      // the corresponding point in the clip before its one-shot timer ends.
+      if (!still && next && Number.isFinite(position)) next.time=Math.max(0,position-delta);
+      mixer.update(still?0:delta);
+    };
+  }
+  if (typeof module!=='undefined' && module.exports) { module.exports={makeChatPlayer};return; }
   const stage = document.querySelector('#avatar-stage');
   if (!stage) return;
   const host = document.createElement('div');
@@ -12,19 +53,27 @@
   let selected = '', failed = '', current = null, pending = null, clock = 0, tick = 0, lastPaint = -Infinity;
   const visible = () => !document.hidden && !stage.hidden && !document.body.classList.contains('eva-pet-chat');
   const headers = () => ({'x-codex-token': location.hash.slice(1)});
-  let waveUntil = 0;
-  function chatState() {
+  let waveUntil = 0, waveTimer = null, viewport = null;
+  function chatState(clips) {
     const classes = stage.classList;
     if (classes.contains('avatar-speaking')) return 'Chat_Speak';
     if (classes.contains('avatar-listening')) return 'Chat_Listen';
     if (classes.contains('avatar-is-reading')) return 'Chat_Read';
+    if (classes.contains('avatar-is-searching') && clips?.has('Chat_Search')) return 'Chat_Search';
+    if (classes.contains('avatar-is-working') && clips?.has('Chat_Work')) return 'Chat_Work';
+    if (classes.contains('avatar-is-music') && clips?.has('Chat_Music')) return 'Chat_Music';
     if (stage.matches('.avatar-thinking,.avatar-is-working,.avatar-is-searching')) return 'Chat_Think';
-    if (performance.now() < waveUntil || classes.contains('avatar-is-happy')) return 'Chat_Wave';
+    // The static custom image keeps its smile for 4.5s. A model's greeting
+    // lasts one authored clip and returns to idle on its own clock.
+    if (performance.now() < waveUntil) return 'Chat_Wave';
     return 'Idle';
   }
   stage.addEventListener('click', () => {
     if (current?.interactive && !motion.matches) {
-      waveUntil = performance.now() + 2000;
+      clearTimeout(waveTimer);
+      const duration = current.waveDuration || 2000;
+      waveUntil = performance.now() + duration;
+      waveTimer = setTimeout(()=>{waveUntil=0;refresh();},duration);
       refresh();
     }
   });
@@ -44,25 +93,29 @@
   function render(now) {
     tick = 0;
     if (!current || !visible()) return;
-    if (now-lastPaint >= 1000/30-.7) {
-      const delta = clock && !motion.matches ? Math.min((now-clock)/1000,.08) : 0;
+    // The preference may flip between two 30 fps paint slots. Render the
+    // still pose before cancelling the clock, even on a skipped frame.
+    if (motion.matches || now-lastPaint >= 1000/30-.7) {
+      const delta = clock && !motion.matches ? Math.max(0,Math.min((now-clock)/1000,now<waveUntil ? .24 : .08)) : 0;
       current.draw(delta); clock = lastPaint = now;
     }
     if (current.animated && !motion.matches) tick = requestAnimationFrame(render);
   }
   function refresh() {
-    halt();
+    halt(); viewport = null;
+    if (!visible() || motion.matches) { clearTimeout(waveTimer);waveUntil = 0; }
     if (!visible()) { pending?.abort(); pending=null;return; }
     if (current) render(performance.now());
     if (selected && selected!==failed && !pending && current?.id !== selected) prepare(selected);
   }
   function remove() {
+    clearTimeout(waveTimer);waveUntil = 0;
     halt(); announce(false);
     const previous=current;current=null;previous?.dispose();
     host.replaceChildren(); delete host.dataset.kind;
   }
   function size() {
-    return {width:Math.max(1,stage.clientWidth), height:Math.max(1,stage.clientHeight)};
+    return viewport ||= {width:Math.max(1,stage.clientWidth), height:Math.max(1,stage.clientHeight)};
   }
   async function makeScene(id, signal) {
     // Skip the multi-megabyte model download altogether on Canvas-only WebViews.
@@ -81,7 +134,7 @@
       signal.throwIfAborted();
       const {THREE,scene:model,animations} = actor;
       renderer = new THREE.WebGLRenderer({canvas,context:gl,alpha:true,antialias:true});
-      renderer.setClearColor(0,0); renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.6));
+      renderer.setClearColor(0,0);
       const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(28,1,.03,15);
       camera.position.set(0,1.08,2.82); camera.lookAt(0,1.08,0);
       scene.add(new THREE.HemisphereLight(0xfff6ef,0x9298ac,1.65));
@@ -92,25 +145,25 @@
       const talk = animations.find(clip=>/talk|speak|speech/i.test(clip.name)) || idle;
       const chatClips = new Map(animations.filter(c => c.name.startsWith('Chat_')).map(c => [c.name, c]));
       if (idle || talk || chatClips.size) mixer = new THREE.AnimationMixer(model);
-      let action = null, width = 0, height = 0;
+      const advance = mixer && makeChatPlayer(mixer);
+      let width = 0, height = 0;
       const result = {
         id, canvas, kind:'webgl', animated:!!mixer, interactive:chatClips.has('Chat_Wave'), dispose,
+        waveDuration:Math.min(4000,1000*(chatClips.get('Chat_Wave')?.duration||2)),
         draw(delta) {
           const dims = size();
           if (width !== dims.width || height !== dims.height) {
             ({width,height} = dims);
+            renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.6,Math.sqrt(1200000/(width*height))));
             camera.aspect = width/height;
             camera.updateProjectionMatrix(); renderer.setSize(width,height,false);
           }
-          const state = chatState();
+          const state = chatState(chatClips);
           const clip = motion.matches ? idle : chatClips.get(state) || (state === 'Chat_Speak' ? talk : idle);
-          const next = clip && mixer.clipAction(clip);
-          if (next !== action) {
-            if (action && next && !motion.matches) next.reset().play().crossFadeFrom(action,.22,false);
-            else { action?.stop(); next?.reset().play(); }
-            action = next;
-          }
-          mixer?.update(delta); renderer.render(scene,camera);
+          const waveAt = state==='Chat_Wave' && clip && clip===chatClips.get(state)
+            ? Math.max(0,(result.waveDuration + performance.now() - waveUntil)/1000) : undefined;
+          advance?.(clip,delta,motion.matches,waveAt);
+          renderer.render(scene,camera);
         },
       };
       canvas.addEventListener('webglcontextlost',event=>{
@@ -184,11 +237,11 @@
   window.addEventListener('pageshow',refresh);
   motion.addEventListener('change',refresh);
   new ResizeObserver(refresh).observe(stage);
-  let previousVisible=visible(),previousSpeaking=stage.classList.contains('avatar-speaking');
+  let previousVisible=visible(),previousState=chatState();
   function stateChanged() {
-    const shown=visible(),speaking=stage.classList.contains('avatar-speaking');
-    if(shown===previousVisible&&speaking===previousSpeaking)return;
-    previousVisible=shown;previousSpeaking=speaking;refresh();
+    const shown=visible(),state=chatState();
+    if(shown===previousVisible&&state===previousState)return;
+    previousVisible=shown;previousState=state;refresh();
   }
   new MutationObserver(stateChanged).observe(stage,{attributes:true,attributeFilter:['hidden','class']});
   new MutationObserver(stateChanged).observe(document.body,{attributes:true,attributeFilter:['class']});

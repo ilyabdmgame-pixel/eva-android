@@ -31,6 +31,7 @@ class Element {
     this.inserted = child;
   }
   setAttribute(name, value) { this.attributes[name] = value; }
+  getAttribute(name) { return this.attributes[name]; }
   addEventListener(type, listener) { this.events.set(type, [...(this.events.get(type)||[]), listener]); }
   dispatchEvent(event) { for(const listener of this.events.get(event.type)||[])listener(event); }
   click() { this.dispatchEvent({ type: 'click' }); }
@@ -40,6 +41,7 @@ const body = new Element('body');
 const head = new Element('head');
 const settings = new Element('button');
 const input = new Element('textarea');
+input.placeholder='Сообщение Еве…';
 const mic = new Element('button');
 const form = new Element('form');
 const toolbar = new Element('header'), narration = new Element('button'), neighbor = new Element('button');
@@ -92,9 +94,11 @@ close.click();
 const miniHeader = document.getElementById('eva-pet-header');
 for (let i = 0; i < 2; i++) {
   window.evaPetComposer(false, true);
+  assert.equal(input.placeholder,'Напиши…');
   assert.equal(narration.parentNode, miniHeader);
   assert.equal(miniHeader.children.indexOf(narration), miniHeader.children.indexOf(close) - 1);
   window.evaPetComposer(false, false);
+  assert.equal(input.placeholder,'Сообщение Еве…');
   assert.equal(narration.parentNode, toolbar);
   assert.deepEqual(toolbar.children.filter(n => n.tagName === 'button'), [narration, neighbor]);
 }
@@ -112,6 +116,36 @@ mic.click();
 form.dispatchEvent(new Event('submit'));
 assert.deepEqual(calls, ['minimizeChat','petSettings', 'petAppProfile', 'petMap', 'expandPetChat', 'closePetChat',
   'petComposerDetails', 'petComposerDetails']);
+const manual={path:'/manual.jpg',image:true};
+const errors=[];
+Object.assign(globals,{threadSwitching:false,savingDraft:false,pendingUploads:new Set(),attachments:[manual],
+  modelProvider:'codex',renderAttachmentChips(){},message:msg=>errors.push(msg)});
+document.querySelectorAll=()=>[];
+const toggle=document.getElementById('eva-screen-actions').children[0];
+EvaApp.enableScreenTask=()=>{};
+toggle.click();
+for(const bad of ['{','null','{"path":true}']){
+  EvaApp.screenTaskMaterial=()=>bad;
+  const submit=new Event('submit',{cancelable:true});
+  form.dispatchEvent(submit);
+  assert(submit.defaultPrevented);
+  assert.deepEqual(globals.attachments,[manual]);
+}
+assert.equal(errors.length,3);
+for(const path of ['/first.jpg','/second.jpg']){
+  EvaApp.screenTaskMaterial=()=>JSON.stringify({path});
+  form.dispatchEvent(new Event('submit'));
+  assert.deepEqual(globals.attachments.map(f=>f.path),['/manual.jpg',path]);
+}
+const priorDraft=globals.attachments.slice();
+globals.attachments=[manual];
+EvaApp.screenTaskMaterial=()=>JSON.stringify({path:'/third.jpg'});
+form.dispatchEvent(new Event('submit'));
+toggle.click();
+assert.deepEqual(globals.attachments,[manual],'turning off screen sharing preserves only manual files');
+globals.attachments=priorDraft;
+form.dispatchEvent(new Event('submit'));
+assert.deepEqual(globals.attachments,[manual],'a restored chat cannot resend its old automatic screen');
 const css = fs.readFileSync(path.join(__dirname, '../../app/src/main/assets/eva-pet/ui.css'), 'utf8');
 const formRule = css.match(/body\.eva-pet-chat #form\s*\{([^}]*)\}/);
 assert(formRule && !/display:\s*none/i.test(formRule[1]));

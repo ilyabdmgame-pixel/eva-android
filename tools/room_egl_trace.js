@@ -19,6 +19,13 @@
   }
   function source(value) {
     if (ArrayBuffer.isView(value)) return binary(value);
+    if (typeof ImageBitmap === 'function' && value instanceof ImageBitmap) {
+      // The WebGL upload is synchronous and the caller closes the bitmap immediately.
+      const tile = document.createElement('canvas');
+      tile.width = value.width; tile.height = value.height;
+      getContext.call(tile, '2d').drawImage(value, 0, 0);
+      return {image: tile.toDataURL('image/png')};
+    }
     if (value instanceof HTMLImageElement) {
       const url = new URL(value.src);
       if (url.origin === location.origin && url.pathname.startsWith('/art/')) return {file: url.pathname};

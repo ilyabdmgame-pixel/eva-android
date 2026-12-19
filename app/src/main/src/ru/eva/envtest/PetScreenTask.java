@@ -20,7 +20,11 @@ final class PetScreenTask {
         PetScreenTask task=latest;
         return task!=null&&task.id.equals(id)?task:null;
     }
-    static boolean enabled(Context context){return context.getSharedPreferences("eva-screen-task",0).getBoolean("screen",true);}
+    // Keep the existing key so explicit choices survive application updates.
+    static boolean enabled(Context context){return context.getSharedPreferences("eva-screen-task",0).getBoolean("screen",false);}
+    static void setEnabled(Context context,boolean enabled){
+        context.getSharedPreferences("eva-screen-task",0).edit().putBoolean("screen",enabled).apply();
+    }
     synchronized void complete(String data,String reason){image=data;error=reason;}
     synchronized String material(){
         try{

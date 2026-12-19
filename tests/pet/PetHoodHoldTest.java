@@ -26,6 +26,20 @@ public class PetHoodHoldTest {
         moving.advance(16,150,72,0,126,true,false);
         near(moving.pinX-stationary.pinX,50,.001f);
         near(moving.pinY-stationary.pinY,-28,.001f);
+        PetHoodHold shifted=new PetHoodHold();
+        shifted.start(0,25,30,100,100);
+        shifted.advance(16,100,100,0,126,true,false);
+        shifted.translate(-16,42);
+        for(int t=32;t<480;t+=16){
+            shifted.advance(t,84,142,0,126,true,false);
+            stationary.advance(t,100,100,0,126,true,false);
+            near(shifted.pinX+16,stationary.pinX,.001f);
+            near(shifted.pinY-42,stationary.pinY,.001f);
+            near(shifted.swing,stationary.swing,.001f);
+        }
+        shifted.start(0,0,10,40,90);
+        if(shifted.advance(10,40,90,0,126,false,false))throw new AssertionError("Static grip still animates");
+        near(shifted.pinX,40,.001f);near(shifted.pinY,90,.001f);near(shifted.swing,0,.001f);
         for(int step:new int[]{8,16,33}){
             PetHoodHold p=new PetHoodHold();
             p.start(0,0,0,0,0);

@@ -87,7 +87,7 @@ test('leaving Home cancels a delayed long-press without discarding a completed t
  };
  const context={
    canvas,window:{addEventListener:(name,fn)=>handlers.set(name,fn)},
-   view:{},layout:null,sheet:'',saved:{},selectTarget:false,toyAim:false,dropAim:false,
+   view:{},layout:null,stroll:null,sheet:'',saved:{},selectTarget:false,toyAim:false,dropAim:false,
    floorAt:()=>({x:20,y:20,p:{u:1,v:1}}),renderer:{pick:()=>42},night:false,lamps:[],lighting:{},
    tapAt:(hit,long)=>taps.push([hit.id,long]),
    setTimeout(fn,ms){const id=++nextTimer;timers.set(id,{fn,ms});return id;},

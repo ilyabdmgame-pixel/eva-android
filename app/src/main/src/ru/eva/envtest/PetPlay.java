@@ -13,7 +13,8 @@ final class PetPlay {
         BALL_SPIN(4800,0,1510), LEAF_FAN(4600,0,1490), CAMERA_REVIEW(4500,0,1740),
         BROOM_GUITAR(5100,0,1580), PLANE_TEST(4800,0,1680), TORCH_SIGNAL(4900,0,1720),
         HEADPHONE_CHECK(4700,0,1690), BOW(4500,0,1720), SNEEZE(3900,0,1610),
-        SHOULDER_ROLL(5100,0,1570);
+        SHOULDER_ROLL(5100,0,1570),
+        BUBBLES(4900,0,1740), FIREFLY(5100,0,1880);
 
         final int duration,release,signatureMillis;
         Act(int duration,int release,int signatureMillis){
@@ -22,7 +23,8 @@ final class PetPlay {
         boolean ball(){return this==THROW||this==DRIBBLE;}
         boolean onLedge(){
             return this==DUST||this==BALANCE||this==FLASHLIGHT||this==LEAF_FAN||
-                this==PLANE_TEST||this==TORCH_SIGNAL||this==CAMERA_REVIEW;
+                this==PLANE_TEST||this==TORCH_SIGNAL||this==CAMERA_REVIEW||
+                this==BUBBLES||this==FIREFLY;
         }
     }
 
@@ -60,10 +62,26 @@ final class PetPlay {
     }
 
     private final List<Act> bag=new ArrayList<>();
+    // Keep an independent rotation of quiet actions in the corner of other apps.
+    // None may launch a toy window across somebody else's content.
+    private static final Act[] DOCK={Act.BALL_SPIN,Act.CAMERA_REVIEW,Act.PLANE_TEST,
+        Act.LEAF_FAN,Act.HEADPHONE_CHECK,Act.SHOULDER_ROLL,Act.BUBBLES,Act.FIREFLY};
+    private final List<Act> dockBag=new ArrayList<>(DOCK.length);
+    private Act previousDock;
     private final Random random;
     private Act previous;
 
     PetPlay(Random random){this.random=random;}
+
+    Act nextDock(){
+        if(dockBag.isEmpty()){
+            Collections.addAll(dockBag,DOCK);
+            Collections.shuffle(dockBag,random);
+            if(dockBag.get(0)==previousDock)Collections.swap(dockBag,0,1);
+        }
+        previousDock=dockBag.remove(0);
+        return previousDock;
+    }
 
     Act next(boolean ledge){
         if(bag.isEmpty()){
@@ -258,6 +276,32 @@ final class PetPlay {
                 p.nearShoulder=-22*loosen-15*roll;p.farShoulder=22*loosen-15*roll;
                 p.near=-39*loosen-24*circle;p.far=39*loosen-24*circle;
                 p.lean=3*roll;p.sink=4*circle;p.shift=3*roll;
+                break;
+            }
+            case BUBBLES:{
+                float lift=pulse(t,340,1040,2490,3350);
+                float inhale=pulse(t,350,860,1040,1320);
+                float blow=pulse(t,1050,1390,2250,2670);
+                float look=pulse(t,2550,3250,3750,4460);
+                p.near=11*hold;
+                p.reachMouth(lift);
+                p.far=14*inhale+9*blow-16*look;
+                p.lean=-3*inhale+3*blow-4*look;
+                p.shift=2*blow-2*look;p.sink=3*blow;
+                p.propAngle=-65*(1-lift);
+                p.accent=pulse(t,900,1040,4240,4500);
+                break;
+            }
+            case FIREFLY:{
+                float catchBug=pulse(t,530,1710,3220,4210);
+                float settle=pulse(t,1710,1910,2050,2460);
+                float send=pulse(t,2700,3230,3400,3960);
+                p.nearShoulder=-30*catchBug;
+                p.near=-147*catchBug+8*settle-14*send;
+                p.far=22*catchBug+7*send;
+                p.lean=5*catchBug-8*send;p.shift=3*catchBug-4*send;
+                p.sink=5*settle-3*send;
+                p.accent=pulse(t,160,590,3970,4540);
                 break;
             }
         }

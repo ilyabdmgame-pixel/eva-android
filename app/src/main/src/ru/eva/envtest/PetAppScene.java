@@ -123,12 +123,19 @@ final class PetAppScene {
         if(corners==null)return null;
         int[] best=null;
         for(int x:corners){
-            Rect body=new Rect(ox+x+w/5,oy+y,ox+x+w-w/5,top);
+            // The whole overlay receives touches, including the transparent
+            // padding next to the avatar. Keep the editor clear on either side.
+            int row=y;
+            Rect body=new Rect(ox+x,oy+row,ox+x+w,oy+row+h);
+            if(Rect.intersects(body,editor)){
+                row=PetAppPolicy.aboveEditor(row,h,editor.top-oy);
+                body.offsetTo(ox+x,oy+row);
+            }
             int overlaps=0;
             for(Rect button:buttons)if(Rect.intersects(body,button))overlaps++;
-            int score=PetAppPolicy.cost(height-h,y,x,currentX,height,overlaps,
+            int score=PetAppPolicy.cost(height-h,row,x,currentX,height,overlaps,
                 Rect.intersects(body,editor),false,false);
-            if(best==null||score<best[2])best=new int[]{x,y,score};
+            if(best==null||score<best[2])best=new int[]{x,row,score};
         }
         return best;
     }

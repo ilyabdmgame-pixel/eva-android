@@ -62,6 +62,7 @@
     model: '<path d="m6 7.4 6 3.5 6-3.5M12 11v7.1"/><circle cx="5.5" cy="6.9" r="2.7"/><circle cx="18.5" cy="6.9" r="2.7"/><circle class="ui-icon-accent" cx="12" cy="18.7" r="2.7"/>',
     archive: '<rect x="3.4" y="3.7" width="17.2" height="4.8" rx="1.3"/><path d="M5.3 8.7v10.9h13.4V8.7"/><path class="ui-icon-accent" d="M9.6 12.2h4.8"/>',
     chat: '<path d="M20.8 11.3c0 4.5-4.1 7.7-9 7.7a9.8 9.8 0 0 1-3.3-.5L4 20l.9-3.9a6.5 6.5 0 0 1-2-4.8c0-4.4 4-7.9 8.9-7.9s9 3.5 9 7.9Z"/><path class="ui-icon-accent" d="M9 11.3h5.8M11.9 8.4v5.8"/>',
+    pin: '<path d="m13 3 8 8-2 2-1.6-.4-4.1 4.2.3 2-1.5 1.5-8.4-8.4 1.5-1.5 2 .3 4.2-4.1L11 5ZM8 16l-5 5"/>',
     bin: '<path d="M4.5 7h15m-12.8.3 1 12h8.6l1-12M9.1 7l.8-3h4.2l.8 3m-4.5 3.8v5.2m3-5.2v5.2"/>',
     check: '<path d="m4.8 12.3 4.5 4.7L19.5 6.7"/>',
     search: '<circle cx="10.6" cy="10.4" r="6.4"/><path class="ui-icon-accent" d="m15.4 15.2 5 5.2"/>'

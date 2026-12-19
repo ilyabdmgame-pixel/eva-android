@@ -3,6 +3,7 @@ import {roomMaterials,roomTint} from './room-materials.mjs';
 import {shadowOffset,clipToReceiver} from './lighting.mjs';
 import {camera,actorBillboardSpan} from './camera.mjs';
 import {propArt} from './prop-art.mjs';
+import {streetScale,visitFrames,visitSample,visitRegion,visitLoader} from './city-textures.mjs';
 import {furnitureCorners,surfaceTriangles} from './occlusion.mjs';
 import {parts} from './painted-parts.mjs';
 import {gait} from './orientation.mjs';
@@ -12,6 +13,7 @@ import {createEvaSkin} from './eva-skin.mjs';
 import {characterSelection} from './character-model.mjs';
 import {groundSole,gripGrid} from './eva-motion.mjs';
 import {createStreamGame} from './stream-game.mjs';
+import {roomSky} from './room-sky.mjs';
 
 const vertexSize=10;
 export const cameraScale=.174;
@@ -50,7 +52,11 @@ export function createScene(canvas) {
     uniform bool pixelFinish;
     uniform float headVolume;
     uniform mat4 rigMatrix[${bones.length}];
+    uniform vec2 palms;
+    uniform vec2 mouth;
     uniform vec2 rigInfo;
+    uniform highp int shadow;
+    uniform vec3 rigProjection;
     uniform mat4 partMatrix;
     uniform vec2 partInfo;
     uniform vec2 partMotion;
@@ -73,7 +79,12 @@ export function createScene(canvas) {
       float skinLight=1.;
       if(rigged){
         mat4 primary=rigMatrix[int(key)],secondary=rigMatrix[int(cell)];
-        at=mix((primary*vec4(point,1.)).xyz,(secondary*vec4(secondPoint,1.)).xyz,skinWeights.x);
+        float weight=skinWeights.y<0.?1.-(skinWeights.y<-1.5?palms.y:palms.x):skinWeights.x;
+        at=mix((primary*vec4(point,1.)).xyz,(secondary*vec4(secondPoint,1.)).xyz,weight);
+        if(skinWeights.y==1.&&mouth.x>0.){
+          float jaw=(1.-smoothstep(.096,.132,point.z))*smoothstep(.01,.06,point.y);
+          at+=mat3(primary)*vec3(0.,-.0018,-.0075)*(mouth.x*jaw);
+        }
         if(pixelFinish && int(key)==${bones.indexOf('head')}){
           mat4 head=rigMatrix[${bones.indexOf('head')}];
           vec3 local=transpose(mat3(head))*(at-head[3].xyz);
@@ -81,6 +92,10 @@ export function createScene(canvas) {
           at=head[3].xyz+mat3(head)*(local*shape);
         }
         if(skinWeights.y>1.5)at.z=max(rigInfo.y,at.z);
+        if(shadow==2){
+          at.xy+=rigProjection.xy*max(0.,at.z-rigProjection.z);
+          at.z=rigProjection.z+.028;
+        }
         vec3 normal=normalize(mix(mat3(primary)*skinNormal,mat3(secondary)*skinNormal,skinWeights.x));
         float diffuse=smoothstep(-.55,.80,dot(normal,vec3(-.32,.48,.816)));
         skinLight=mix(.75,1.07,diffuse);
@@ -120,9 +135,10 @@ export function createScene(canvas) {
     uniform sampler2D source;
     uniform bool rigged;
     uniform vec2 portrait;
+    uniform vec2 mouth;
     uniform float materialMeters;
     uniform int homeFinish;
-    const int roomPaint = 1, roomGlass = 2;
+    const int roomPaint = 1, roomGlass = 2, residentArt = 3, singleTile = 4;
     uniform bool pick;
     uniform bool backdrop;
     uniform vec2 size;
@@ -132,7 +148,7 @@ export function createScene(canvas) {
     uniform vec2 paneHeight;
     uniform vec3 sunlight; // lateral slope, downward slope, direct intensity
     uniform vec2 orbit;
-    uniform int shadow;
+    uniform highp int shadow;
     uniform vec3 revealCenter;
     uniform int structure;
     uniform bool coverage;
@@ -215,16 +231,8 @@ export function createScene(canvas) {
 
     void main(){
       if(backdrop){
-        vec3 top=mix(vec3(.145,.147,.224),vec3(.271,.334,.384),daylight);
-        vec3 base=mix(vec3(.196,.164,.211),vec3(.471,.368,.339),daylight);
-        vec3 color=mix(base,top,smoothstep(.12,.93,coord.y));
-        vec2 delta=(coord-vec2(.52,.43))*vec2(.82,1.47);
-        float bloom=exp(-dot(delta,delta)*6.);
-        color+=vec3(.105,.075,.054)*bloom;
+        vec3 color=pixelFinish?eveningSky():texture(source,vec2(coord.x,1.-coord.y)).rgb;
         float vignette=smoothstep(.40,.82,length((coord-.5)*vec2(.73,1.05)));
-        if(pixelFinish){
-          color=eveningSky();
-        }
         outColor=vec4(color*(1.-.21*vignette),1.);return;
       }
       // Gradients are evaluated before the cutaway discards any neighbouring fragment.
@@ -255,6 +263,11 @@ export function createScene(canvas) {
           float threshold=fract(52.9829189*fract(dot(floor(gl_FragCoord.xy),vec2(.06711056,.00583715))));
           if(opacity<threshold)discard;
         }
+      }
+      if(shadow==5){
+        vec2 d=(coord-.5)*2.;
+        float fade=max(0.,1.-dot(d,d));
+        outColor=vec4(tint,fade*fade*fade*(.56-.17*daylight));return;
       }
       if(shadow==1){
         float r=length((coord-.5)*2.);
@@ -293,12 +306,13 @@ export function createScene(canvas) {
       }else if(materialMeters>0.){
         vec2 mirrorUV=1.-abs(mod(tile,2.)-1.);
         vec2 localUV=(materialMeters==2.8||(materialMeters==3.4&&cell.y>.25))?fract(tile):mirrorUV;
-        vec2 atlasUV=cell+.012+.476*localUV;
+        float span=homeFinish==singleTile?.952:.476;
+        vec2 atlasUV=homeFinish==singleTile?.024+span*localUV:cell+.012+span*localUV;
         if(materialMeters!=2.8&&!(materialMeters==3.4&&cell.y>.25)){
           vec2 orientation=mix(vec2(1.),vec2(-1.),step(vec2(1.),mod(tile,2.)));
           gradX*=orientation;gradY*=orientation;
         }
-        px=textureGrad(source,atlasUV,.476*gradX,.476*gradY);
+        px=textureGrad(source,atlasUV,span*gradX,span*gradY);
         float wash=.98+.035*sin(dot(world.xy,vec2(.55,.31))+world.z*.35);
         // Keep the painted values across the scene, soften the noisy far mip levels.
         float distant=smoothstep(.011,.060,max(length(gradX),length(gradY)));
@@ -320,7 +334,23 @@ export function createScene(canvas) {
         }
         if(rigged&&portrait.x>=0.&&coord.y<.5){
           px=texture(source,coord+vec2(portrait.x,0.));
-          if(portrait.y>0.)px=mix(px,texture(source,coord+vec2(.25,0.)),portrait.y);
+          if(portrait.y>0.){
+            // Cover only the eye region. A full portrait crossfade made
+            // the brows and mouth change expression during every blink.
+            vec2 faceUV=coord*vec2(4.,2.);
+            float dist=abs(abs(faceUV.x-.5)-.166);
+            float eye=(1.-smoothstep(.078,.106,dist))*smoothstep(.54,.60,faceUV.y)*
+                      (1.-smoothstep(.748,.798,faceUV.y));
+            float lid=mix(portrait.x==.5?.638:.601,.729,portrait.y);
+            lid+=mix(3.,-1.6,portrait.y)*dist*dist;
+            float edge=max(.004,uvWidth.y*1.35);
+            float cover=1.-smoothstep(lid-edge,lid+edge,faceUV.y);
+            float blend=mix(cover,smoothstep(.15,.83,portrait.y),smoothstep(.008,.025,uvWidth.y));
+            blend=max(blend,smoothstep(.71,.96,portrait.y));
+            px=mix(px,texture(source,coord+vec2(.25,0.)),eye*blend*smoothstep(0.,.13,portrait.y));
+            float lash=1.-smoothstep(.004,.012+edge,abs(lid-faceUV.y));
+            px.rgb=mix(px.rgb,vec3(.18,.078,.084),lash*eye*(3.65*portrait.y*(1.-portrait.y)));
+          }
           // The face is only a few texels wide on the desktop. Preserve its painted features.
           if(pixelFinish){
             // Preserve a hint of the painted upper lashes when the entire eye
@@ -332,7 +362,38 @@ export function createScene(canvas) {
             px.rgb=mix(px.rgb,min(px.rgb,lash),eye*.88);
             float features=smoothstep(.282,.315,coord.y)*(1.-smoothstep(.37,.40,coord.y));
             px.rgb=mix(px.rgb,max(vec3(.05),px.rgb*1.40-vec3(.35,.326,.298)),features);
+          }else{
+            // Mip filtering dissolves thin paint at the nose and the smile.
+            // Follow the atlas' individual expressions, using screen-space
+            // derivatives for a fine line only on the built-in portrait.
+            vec2 faceUV=coord*vec2(4.,2.);
+            vec2 aa=clamp(uvWidth*vec2(4.,2.),.001,.023);
+            float cheek=length((faceUV-vec2(.5,.768))/vec2(.215,.073));
+            px.rgb+=vec3(.035,-.018,-.015)*smoothstep(.42,.85,cheek)*(1.-smoothstep(.88,1.27,cheek));
+            float x=abs(faceUV.x-.503);
+            float width=portrait.x>.7?.021:portrait.x>.4?.061:.051;
+            float curve=portrait.x>.7?.864+10.*x*x:(portrait.x>.4?.876:.879)-4.5*x*x;
+            float opening=smoothstep(.03,.38,mouth.x);
+            // Replace the painted smile only where a speaking shape overlaps
+            // it. Otherwise a rounded vowel leaves two disconnected corners.
+            if(opening>0.&&x<.077&&abs(faceUV.y-.872)<.029){
+              float cover=(1.-smoothstep(.064,.077,x))*(1.-smoothstep(.012,.029,abs(faceUV.y-.872)));
+              vec3 skin=textureLod(source,vec2(coord.x+portrait.x,.422),2.).rgb;
+              px.rgb=mix(px.rgb,skin,cover*opening);
+            }
+            width=mix(width,mix(.058,.034,mouth.y),opening);
+            curve=mix(curve,.878-1.6*x*x,opening);
+            float height=mouth.x*.027*sqrt(max(0.,1.-x*x/(width*width)));
+            float lip=(1.-smoothstep(width-aa.x*.55,width+aa.x*.55,x))*
+              (1.-smoothstep(.003+height,.006+aa.y+height,abs(faceUV.y-curve)));
+            vec3 inside=mix(vec3(.33,.077,.113),vec3(.85,.378,.405),smoothstep(.878,.901,faceUV.y));
+            float teeth=1.-smoothstep(curve-height+.003,curve-height+.011,faceUV.y);
+            inside=mix(inside,vec3(.95,.83,.76),teeth*(1.-mouth.y)*smoothstep(.53,.88,mouth.x));
+            px.rgb=mix(px.rgb,mix(vec3(.43,.16,.19),inside,opening),lip*(.82+.14*opening));
           }
+        }else if(homeFinish==residentArt){
+          px=texture(source,currentUV,-.48);
+          px.rgb=(px.rgb-.41)*1.10+.425;
         }else px=texture(source,currentUV);
         if(evaStep.y>0.){
           vec4 next=texture(source,nextUV);
@@ -411,6 +472,17 @@ export function createScene(canvas) {
           rgb*=(.76+excess/(1.+4.2*excess))/max(.76,peak);
         }
         rgb=floor(clamp(rgb,0.,1.)*25.+.5)/25.;
+      }else{
+        // A little violet bounce in the unlit corners ties the wood and
+        // wallpaper to the distant landscape. Keep skin readable after dusk.
+        float shade=1.-smoothstep(.05,.56,dot(rgb,vec3(.27,.58,.15)));
+        rgb+=shade*vec3(.024,.022,.063);
+        if(rigged){
+          rgb*=vec3(1.055,1.045,1.025);
+          float peak=max(rgb.r,max(rgb.g,rgb.b));
+          float hot=max(0.,peak-.79);
+          rgb*=(.79+hot/(1.+3.7*hot))/max(.79,peak);
+        }
       }
       outColor=vec4(rgb,opacity);
     }`));
@@ -424,7 +496,7 @@ export function createScene(canvas) {
   gl.disable(gl.DITHER);
   const hasCoverage=gl.getParameter(gl.SAMPLES)>1;
   const shadowStencil=gl.getParameter(gl.STENCIL_BITS)>0;
-  const uniforms=Object.fromEntries(['headVolume','pixelFinish','rigged','rigMatrix[0]','rigInfo','portrait','backdrop','daylight','windowBounds','paneHeight','sunlight','homeFinish','orbit','placingPart','partMatrix','partInfo','partMotion','view','size','pick','ambient','lamps[0]','shadow','glow','cutout','structure','coverage','revealCenter','castStrength','materialMeters','wave','wavePhase','evaStep','evaStepRow','evaFeet','evaShoeTravel','deskHands'].map(name=>[name,gl.getUniformLocation(program,name)]));
+  const uniforms=Object.fromEntries(['rigProjection','palms','mouth','headVolume','pixelFinish','rigged','rigMatrix[0]','rigInfo','portrait','backdrop','daylight','windowBounds','paneHeight','sunlight','homeFinish','orbit','placingPart','partMatrix','partInfo','partMotion','view','size','pick','ambient','lamps[0]','shadow','glow','cutout','structure','coverage','revealCenter','castStrength','materialMeters','wave','wavePhase','evaStep','evaStepRow','evaFeet','evaShoeTravel','deskHands'].map(name=>[name,gl.getUniformLocation(program,name)]));
   const buf=gl.createBuffer();
   function vertexArray(buffer){
     const vao=gl.createVertexArray();
@@ -439,6 +511,18 @@ export function createScene(canvas) {
   const backdropVao=gl.createVertexArray();
   const dynamicVao=vertexArray(buf);
   const textures=new Map();
+  // Keep the room's existing textures and custom rig resident. City murals
+  // and atlases can take tens of MiB, so scope those uploads to one stop.
+  const visitTextures=new Set();
+  let visit=null,insideVisit=false,uploadsActive=true;
+  const individualTiles={'indoor-glass':'coast','indoor-stone':'terrain','shelter-roofs':'roofs'};
+  const memory=navigator.deviceMemory,maxSize=gl.getParameter(gl.MAX_TEXTURE_SIZE)||4096;
+  const loader=visitLoader();
+  function setUploadsActive(active){
+    uploadsActive=active;
+    if(!active)loader.stop();
+    if(active)for(const key of visitTextures)textures.get(key)?.resume?.();
+  }
   const anisotropic=gl.getExtension('EXT_texture_filter_anisotropic');
   function texture(key,src){
     const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
@@ -450,31 +534,59 @@ export function createScene(canvas) {
     const result={t,aspect:.37,ready:!src,cutout:src?.endsWith('.png')??false};
     textures.set(key,result);
     if(src){
+      const local=!!visit;
+      if(local)visitTextures.add(key);
       const image=new Image();
-      image.onload=()=>{
-        if(retired||gl.isContextLost())return;
+      const current=()=>!retired&&textures.get(key)===result&&!gl.isContextLost();
+      const upload=source=>{
         gl.bindTexture(gl.TEXTURE_2D,t);
-        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source);
         // Packed cells have padding for the first two minified levels.
-        const packed=key.startsWith('walk-')||Object.values(propArt).some(frame=>frame[0]===key);
+        const packed=key.startsWith('walk-')||key.startsWith('visit-')||Object.values(propArt).some(frame=>frame[0]===key);
         const mipLimit=key==='room-indie'?6:key==='eva-rig-skin'?5:packed?2:4;
-        const lastLevel=Math.min(mipLimit,Math.floor(Math.log2(Math.max(image.width,image.height))));
+        const lastLevel=Math.min(mipLimit,Math.floor(Math.log2(Math.max(source.width,source.height))));
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAX_LEVEL,lastLevel);
         gl.generateMipmap(gl.TEXTURE_2D);
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
         if(anisotropic&&(src.endsWith('.jpg')||key==='room-indie'))gl.texParameterf(gl.TEXTURE_2D,anisotropic.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(4,gl.getParameter(anisotropic.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
-        result.aspect=image.width/image.height;
+        result.aspect=source.width/source.height;
         result.ready=true;
         canvas.dispatchEvent(new Event('art'));
       };
-      image.src=src;
+      const sample=local&&visitSample(key,streetScale(view.width,view.height,true),memory,maxSize);
+      image.onload=()=>{
+        result.resume=null;
+        if(!current())return;
+        if(local&&!uploadsActive){result.resume=image.onload;return;}
+        if(!sample){upload(image);return;}
+        const {x,y,w,h,width,height}=visitRegion(sample,image.width,image.height);
+        const tile=document.createElement('canvas');
+        tile.width=width;tile.height=height;
+        const context=tile.getContext('2d');
+        context.imageSmoothingQuality='high';
+        context.drawImage(image,x,y,w,h,0,0,width,height);
+        upload(tile);tile.width=tile.height=1;
+      };
+      const loadTile=async()=>{
+        result.resume=null;
+        const tile=await loader.load(src,sample);
+        try{
+          if(!current())return;
+          if(!uploadsActive){result.resume=loadTile;return;}
+          if(!tile){image.src=src;return;}
+          upload(tile);
+        }finally{tile?.close();}
+      };
+      const start=sample?loadTile:()=>{result.resume=null;image.src=src;};
+      if(local&&!uploadsActive)result.resume=start;else start();
     }
   }
   const materialSheets={material:'material',district:'district',terrain:'anime-ground',building:'anime-building',coast:'anime-coast',roofs:'anime-roofs'};
   texture('white');texture('glow');texture('foam');texture('room-indie','art/room-indie-atlas.webp');
+  const frameFor=key=>visit?visitFrames.get(key)??propArt[key]:propArt[key];
   function artReady(key){
-    const sheet=propArt[key]?.[0]??key;
-    if(!textures.has(sheet))texture(sheet,'art/'+sheet+'.png');
+    const sheet=frameFor(key)?.[0]??key;
+    if(!textures.has(sheet))texture(sheet,'art/'+(propArt[key]?.[0]??key)+'.png');
     return textures.get(sheet).ready;
   }
   function artAspect(key){
@@ -495,7 +607,7 @@ export function createScene(canvas) {
     gl.bufferData(gl.ARRAY_BUFFER,uploadBuffer,gl.STREAM_DRAW,0,vertices.length);
   }
 
-  const resident=new Map();
+  const resident=new Map(),homeLayers=new Set();
   function scenery(plots,draw){
     const keep=new Set(plots.map(p=>p.cacheKey??p.key));
     const dynamic=batches;
@@ -520,8 +632,9 @@ export function createScene(canvas) {
       if(!plot.preload)sceneryBuffers.push(layers);
     }
     batches=dynamic;
-    // Edits and rotation can create arbitrarily many revisions of one room. Retain only the active buffers.
-    for(const [key,layers] of resident)if(!keep.has(key)){
+    // Drop stale revisions and prior visits. At most one bounded set of room
+    // geometry can stay resident for the return home.
+    for(const [key,layers] of resident)if(!keep.has(key)&&!homeLayers.has(key)){
       for(const x of layers){gl.deleteVertexArray(x.vao);gl.deleteBuffer(x.buffer);}
       resident.delete(key);
     }
@@ -539,6 +652,9 @@ export function createScene(canvas) {
     plaster:[.012,.012,.487,.487],oak:[.512,.012,.987,.487],facade:[.012,.512,.487,.987],roof:[.512,.512,.987,.987],slate:[.012,.012,.487,.487]
   };
   const materialTexture=mat=>{
+    if(visit&&mat==='zinc-roof')return 'shelter-roofs';
+    if(insideVisit&&mat==='glass')return 'indoor-glass';
+    if(insideVisit&&(mat==='cobbles'||mat==='slate'))return 'indoor-stone';
     if(roomMaterials[mat])return 'room-indie';
     if(!mat||mat==='glow'||mat==='room-glass')return mat||'white';
     if(mat.endsWith('-roof'))return 'roofs';
@@ -598,11 +714,34 @@ export function createScene(canvas) {
     canvas.dispatchEvent(new Event('art'));
   });
   let lastActor=null;
-  function actorMesh(mesh,pose,id){
-    lastActor={mesh,pose,id};
+  function actorMesh(mesh,pose,id,cast){
+    lastActor={mesh,pose,id,cast};
     evaSkin.submit(personalMesh??mesh,pose,id,!!personalMesh);
   }
   const partBuffers=new Map(),partInstances=[];
+  function freeStreetParts(){
+    for(const part of partBuffers.values()){
+      gl.deleteVertexArray(part.vao);gl.deleteBuffer(part.buffer);gl.deleteBuffer(part.elements);
+    }
+    partBuffers.clear();
+  }
+  function reset(stop=null,inside=false){
+    if(stop!==visit){
+      if(!stop)homeLayers.clear();
+      if(stop&&!visit&&memory>=4){
+        let bytes=0;
+        for(const layers of resident.values())for(const layer of layers)bytes+=layer.length*vertexSize*4;
+        if(bytes<=3*1024*1024)for(const key of resident.keys())homeLayers.add(key);
+      }
+      loader.stop();
+      if(visitTextures.has('street-illustrations'))freeStreetParts();
+      for(const key of visitTextures){
+        gl.deleteTexture(textures.get(key).t);textures.delete(key);
+      }
+      visitTextures.clear();visit=stop;insideVisit=inside;
+    }
+    batches=new Map();partInstances.length=0;lastActor=null;evaSkin.reset();deskHands=null;
+  }
   function illustratedPart(name,matrix,id,variant,flex=0){
     if(!artReady('street-illustrations'))return;
     let gpu=partBuffers.get(name);
@@ -657,7 +796,7 @@ export function createScene(canvas) {
   function artPanel(points,key,id=0){
     if(key==='attic-rug')return paintedFace(points,id,[.95,.95,.95],'room-rug',[[0,0],[1,0],[1,1],[0,1]]);
     artReady(key);
-    const frame=propArt[key];
+    const frame=frameFor(key);
     quad(points,id,[1,1,1],frame?.[0]??key,frame?.slice(1,5));
   }
   function castFloor(points){
@@ -681,7 +820,7 @@ export function createScene(canvas) {
   let evaStep,deskHands;
   function sprite(id,key,{u,v,z=0},h,flip,options,actor=false){
     if(!artReady(key))return;
-    const frame=propArt[key];
+    const frame=frameFor(key);
     const sheet=frame?.[0]??key;
     const aspect=frame?.[5]??textures.get(sheet).aspect;
     const atlas=options?.row!==undefined;
@@ -783,9 +922,9 @@ export function createScene(canvas) {
     quad(corners,id,[1,1,1],key);
     return {u,v,z:z+.15};
   }
-  function prepare(center,scale=cameraScale,offset=cameraOffset,yaw,pixelWidth=0){
+  function prepare(center,scale=cameraScale,offset=cameraOffset,yaw,pixelWidth=0,maxPixels=3200000){
     const cw=Math.max(1,canvas.clientWidth),ch=Math.max(1,canvas.clientHeight);
-    const d=pixelWidth?Math.min(devicePixelRatio,pixelWidth/cw):Math.min(devicePixelRatio,Math.sqrt(3200000/Math.max(1,cw*ch)));
+    const d=pixelWidth?Math.min(devicePixelRatio,pixelWidth/cw):Math.min(devicePixelRatio,Math.sqrt(maxPixels/Math.max(1,cw*ch)));
     const w=Math.round(cw*d),h=Math.round(ch*d);
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
     view=camera({width:w,height:h,pixelsPerMeter:w*scale,u:center.u,v:center.v,yaw});
@@ -793,18 +932,21 @@ export function createScene(canvas) {
     view.y+=h*offset;
     return view;
   }
+  const residents=new Set(['asya-idle','asya-work','nika-idle','nika-work','kir-idle','kir-work','mio-work','ren-work']);
   function bindTexture(key){
-    const finish=key==='room-glass'?2:key==='room-indie'?1:0;
+    const finish=key==='room-glass'?2:key==='room-indie'?1:residents.has(key)?3:individualTiles[key]?4:0;
     gl.uniform1i(uniforms.homeFinish,finish);
     if(key==='room-glass')key='white';
     if(key==='room-indie'&&!textures.has(key))texture(key,'art/room-indie-atlas.webp');
-    if(!textures.has(key)&&materialSheets[key])texture(key,'art/'+materialSheets[key]+'.jpg');
+    const source=individualTiles[key]??key;
+    if(!textures.has(key)&&materialSheets[source])texture(key,'art/'+materialSheets[source]+'.jpg');
     const tex=textures.get(key);
     gl.uniform1i(uniforms.glow,key==='glow'||key==='room-window'||key==='stream-game'?1:0);
     gl.uniform1i(uniforms.cutout,tex.cutout?1:0);
     gl.uniform1i(uniforms.wave,key==='foam'?1:0);
     gl.bindTexture(gl.TEXTURE_2D,tex.t);
   }
+  const sky=roomSky();
   function flush(pick,night,lamp,climate=[1,1,1],x=0,y=0){
     const width=pick?1:canvas.width,height=pick?1:canvas.height;
     gl.viewport(0,0,width,height);
@@ -819,6 +961,10 @@ export function createScene(canvas) {
     gl.uniform2fv(uniforms.paneHeight,paneHeight);
     gl.uniform3fv(uniforms.sunlight,sunlight);
     if(!pick){
+      if(!view.pixelFinish){
+        uploadPanel('landscape',sky(width,height,lightDay));
+        gl.bindTexture(gl.TEXTURE_2D,textures.get('landscape').t);
+      }
       gl.uniform1i(uniforms.backdrop,1);
       gl.uniform1f(uniforms.daylight,lightDay);
       gl.bindVertexArray(backdropVao);gl.depthMask(false);
@@ -837,8 +983,9 @@ export function createScene(canvas) {
     gl.uniform1f(uniforms.castStrength,.18+.16*lightDay);
     gl.uniform1i(uniforms.coverage,hasCoverage?1:0);
     function material(key,step,typing){
-      const scale=key==='room-indie'?1:key==='roofs'?2.8:key==='coast'?2.4:key==='terrain'?4.3:key==='building'?3.4:
-        key==='material'||key==='district'?2.7:0;
+      const sheet=individualTiles[key]??key;
+      const scale=sheet==='room-indie'?1:sheet==='roofs'?2.8:sheet==='coast'?2.4:sheet==='terrain'?4.3:sheet==='building'?3.4:
+        sheet==='material'||sheet==='district'?2.7:0;
       gl.uniform1f(uniforms.materialMeters,scale);
       if(step){
         gl.uniform4f(uniforms.evaStep,step.offset,step.weight,step.x,step.y);
@@ -855,7 +1002,7 @@ export function createScene(canvas) {
       for(const layers of sceneryBuffers)for(const layer of layers){
         const cover=layer.texture.startsWith('cover:');
         const shell=cover||layer.texture.startsWith('shell:');
-        if(layer.texture==='groundShade'||layer.texture==='cornerShade')continue;
+        if(layer.texture==='groundShade'||layer.texture==='cornerShade'||layer.texture==='lightWash')continue;
         const key=shell?layer.texture.slice(6):layer.texture;
         if(!pick&&key==='room-glass'){glassLayers.push(layer);continue;}
         gl.uniform1i(uniforms.structure,cover?3:shell?1:0);
@@ -908,8 +1055,8 @@ export function createScene(canvas) {
     gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);
     for(const layers of sceneryBuffers)for(const layer of layers){
-      if(layer.texture!=='groundShade'&&layer.texture!=='cornerShade')continue;
-      gl.uniform1i(uniforms.shadow,layer.texture==='groundShade'?3:4);
+      if(layer.texture!=='groundShade'&&layer.texture!=='cornerShade'&&layer.texture!=='lightWash')continue;
+      gl.uniform1i(uniforms.shadow,layer.texture==='groundShade'?3:layer.texture==='cornerShade'?4:5);
       gl.bindVertexArray(layer.vao);
       gl.drawArrays(gl.TRIANGLES,0,layer.length);
     }
@@ -929,6 +1076,14 @@ export function createScene(canvas) {
       gl.stencilOp(gl.KEEP,gl.KEEP,gl.INCR);
     }
     for(const [batch,vertices] of batches)if(batch.startsWith('cast:'))drawShadow(batch,vertices);
+    // Reuse the posed mesh and the stencil of the other cast silhouettes.
+    // Without a stencil overlapping limbs would darken the floor repeatedly.
+    if(shadowStencil&&lastActor?.cast&&!view.pixelFinish&&textures.get(actorMaterial)?.ready){
+      const {inside,ground}=lastActor.cast,[du,dv]=shadowOffset(1,inside);
+      gl.uniform3f(uniforms.rigProjection,du,dv,ground);
+      gl.uniform1i(uniforms.shadow,2);material(actorMaterial);
+      evaSkin.draw(uniforms);
+    }
     if(shadowStencil)gl.disable(gl.STENCIL_TEST);
     gl.uniform1i(uniforms.shadow,0);
     if(glassLayers.length||glassMeshes.length){
@@ -952,7 +1107,7 @@ export function createScene(canvas) {
   if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Нет буфера касаний');
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);
   const pixel=new Uint8Array(4);
-  function imagePanel(key,points,id,image,pixelated=false){
+  function uploadPanel(key,image,pixelated=false){
     if(!textures.has(key))texture(key);
     const target=textures.get(key);
     if(image){
@@ -963,6 +1118,9 @@ export function createScene(canvas) {
         gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
       }else gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,image);
     }
+  }
+  function imagePanel(key,points,id,image,pixelated=false){
+    uploadPanel(key,image,pixelated);
     quad(points,id,[1,1,1],key);
   }
   let windowBounds=[0,1,0],paneHeight=[0,1],sunlight=[0,1,0];
@@ -991,7 +1149,7 @@ export function createScene(canvas) {
     imagePanel('stream-game',points,id,streamTextureFrame===streamFrame?null:screen,true);
     streamTextureFrame=streamFrame;
   }
-  return {get characterRevision(){return character.revision;},selectCharacter:character.select,actorMesh,sleepingSprite,prepare,structure,scenery,streamPanel,advanceStreamScreen,
+  return {setUploadsActive,get characterRevision(){return character.revision;},selectCharacter:character.select,actorMesh,sleepingSprite,prepare,structure,scenery,streamPanel,advanceStreamScreen,
     streamGameState(){return streamSeconds>=0?streamGame?.state??null:null;},
     endStream(){streamFrame=streamTextureFrame=-1;streamSeconds=-1;},
     windowPanel(points,id,image,visible=true){
@@ -1000,26 +1158,31 @@ export function createScene(canvas) {
       if(visible)imagePanel('room-window',points,id,image,true);
     },
     retire(){
-      retired=true;character.retire();lastActor=null;
+      retired=true;loader.stop();character.retire();lastActor=null;
       if(gl.isContextLost())return;
       for(const layers of resident.values())for(const layer of layers){
         gl.deleteBuffer(layer.buffer);gl.deleteVertexArray(layer.vao);
       }
       for(const entry of textures.values())gl.deleteTexture(entry.t);
-      for(const part of partBuffers.values()){
-        gl.deleteVertexArray(part.vao);gl.deleteBuffer(part.buffer);gl.deleteBuffer(part.elements);
-      }
+      freeStreetParts();
       outline?.retire();evaSkin.retire?.();
       gl.deleteBuffer(buf);gl.deleteVertexArray(backdropVao);gl.deleteVertexArray(dynamicVao);
       gl.deleteFramebuffer(hitBuffer);gl.deleteTexture(hitImage);gl.deleteRenderbuffer(hitDepth);
       gl.deleteProgram(program);
     },
-    shadeBand(points,contact){quad(points,0,[1,1,1],contact?'cornerShade':'groundShade');},box,panel,artPanel,sprite,triangle,illustratedPart,ball,shadow,castFloor,foam,flush,
+    shadeBand(points,contact){quad(points,0,[1,1,1],contact?'cornerShade':'groundShade');},
+    lightWash(points,tint){quad(points,0,tint,'lightWash');},
+    box,panel,artPanel,sprite,triangle,illustratedPart,ball,shadow,castFloor,foam,flush,
     setLightingFocus(at,day,sun){
       reveal=[at.u,at.v,at.z];lightDay=day;sunlight=sun?[sun.across,sun.drop,sun.strength]:[0,1,0];
     },
     setWavePhase(value){wavePhase=value;},
-    reset(){batches=new Map();partInstances.length=0;lastActor=null;evaSkin.reset();deskHands=null;},
+    reset,get visitTextureCount(){return visitTextures.size;},
+    get pendingVisitTextures(){
+      let n=0;
+      for(const key of visitTextures)if(!textures.get(key)?.ready)n++;
+      return n;
+    },
     pick(x,y,night,lamp,climate){
       gl.bindFramebuffer(gl.FRAMEBUFFER,hitBuffer);
       flush(true,night,lamp,climate,Math.floor(x),Math.floor(y));

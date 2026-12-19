@@ -6,7 +6,9 @@
  const thermal=['Норма','Лёгкий нагрев','Умеренный нагрев','Сильный нагрев','Критический','Аварийный','Отключение'];
  const cpuHistory=[];
  let current='phone',request=0,timer=0,body,refresh,tabBar;
- const open=()=>!document.hidden && (sheet==='device-monitor'||!sheet) && body?.isConnected;
+ let expanded=false,active=true;
+ const open=()=>active&&!document.hidden && (sheet==='device-monitor'||!sheet) && body?.isConnected &&
+   (expanded||body.clientHeight!==0);
  const appFor=pkg=>apps.find(app=>app.key.startsWith(pkg+'/'));
  const gigabytes=value=>number.format(value/1073741824)+' ГБ';
  function setTab(tab){
@@ -155,25 +157,40 @@
   else displayServices(data);
   if(current==='phone')timer=setTimeout(poll,3000);
  };
- let expanded=false;
+ // On short screens only the tabs fit. Taps should open the requested page
+ // in the sheet, and hidden measurements must not keep polling Android.
+ const visibility=window.ResizeObserver&&new ResizeObserver(entries=>{
+   if(expanded||sheet||!entries.some(e=>e.target===body))return;
+   if(!open())stop();
+   else if(!refresh.disabled)poll();
+ });
  function mount(out,large){
-  stop();expanded=large;out.replaceChildren();
+  stop();visibility?.disconnect();expanded=large;out.replaceChildren();
   const head=node('div',null,'panel-heading');
-  refresh=btn(null,'device-refresh',poll);refresh.innerHTML=EvaIcons.html('refresh');refresh.setAttribute('aria-label','Обновить показатели');head.append(refresh);
+  refresh=btn(null,'device-refresh',()=>!large&&body.clientHeight===0?window.openDeviceMonitor():poll());refresh.innerHTML=EvaIcons.html('refresh');refresh.setAttribute('aria-label','Обновить показатели');head.append(refresh);
   if(!large){
    const more=btn(null,'',()=>window.openDeviceMonitor());more.innerHTML=EvaIcons.html('expand');more.setAttribute('aria-label','Развернуть диспетчер');head.append(more);
   }
   tabBar=node('div',null,'device-tabs');tabBar.setAttribute('role','group');tabBar.setAttribute('aria-label','Разделы диспетчера');
   for(const [key,title] of Object.entries(tabs)){
-   const button=btn(title,'',()=>setTab(key));button.dataset.tab=key;tabBar.append(button);
+   const button=btn(title,'',()=>{
+    if(!large&&body.clientHeight===0){current=key;window.openDeviceMonitor();}
+    else setTab(key);
+   });button.dataset.tab=key;tabBar.append(button);
   }
   body=node('div',null,'device-results');out.append(head,tabBar,body);setTab(current);
+  if(!large)visibility?.observe(body);
  }
  window.evaMonitorChanged=()=>{
    if(!sheet){if(expanded||!body?.isConnected)mount($('inline-monitor'),false);else poll();}
    else if(sheet!=='device-monitor')stop();
  };
- document.addEventListener('visibilitychange',()=>{if(open())poll();else stop();});
+ window.setMonitorActive=value=>{
+   active=value;
+   if(!open())stop();
+   else if(!refresh.disabled)poll();
+ };
+ document.addEventListener('visibilitychange',()=>window.setMonitorActive(active));
  window.openDeviceMonitor=()=>mount(showSheet('device-monitor','Диспетчер'),true);
  $('device-monitor').onclick=window.openDeviceMonitor;
  mount($('inline-monitor'),false);

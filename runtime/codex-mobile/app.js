@@ -76,7 +76,7 @@ const voiceKeys=['voiceName','voicePitch','voiceRate','voiceOutput','silero-acce
 let voiceSettingsReady=false,voiceSaveTimer;
 async function loadVoiceSettings(){try{const {settings,sileroAvailable:available}=await api('/voice-settings');sileroAvailable=available===true;for(const key of voiceKeys)if(typeof settings[key]==='string')localStorage.setItem(key,settings[key]);voiceEnabled=localStorage.getItem('voiceOutput')==='1';$('auto-model').checked=localStorage.getItem('eva-auto-model')!=='0';if(codexModels.length)renderCodexOptions();voiceState();if(!sileroAvailable&&localStorage.getItem('voiceName')==='silero-kseniya')localStorage.removeItem('voiceName');refreshVoices();voiceSettingsReady=true;if(!Object.keys(settings).length)saveVoiceSettings()}catch(e){console.warn('Настройки голоса:',e)}}
 function saveVoiceSettings(){if(!voiceSettingsReady)return;clearTimeout(voiceSaveTimer);voiceSaveTimer=setTimeout(()=>{const settings=Object.fromEntries(voiceKeys.map(k=>[k,localStorage.getItem(k)??'']));api('/voice-settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(settings)}).catch(e=>message('Не удалось сохранить настройки голоса: '+e.message))},300)}
-async function rpc(method,params={},chatView=false){return (await api('/rpc',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({method,params,chatView})})).result}
+async function rpc(method,params={},chatView=false,activeTurn=undefined,signal){return (await api('/rpc',{method:'POST',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({method,params,chatView,activeTurn})})).result}
 function imagePathAllowed(p){return /^\/(?:sdcard\/Documents\/Codex|root\/\.codex\/generated_images)\//.test(p)&&/\.(?:png|jpe?g|webp|gif)$/i.test(p)}
 function appendInline(el,text){
  const token=/`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/[^\s<>]+?)\)(?=$|[\s.,!?:;)·])|\*\*([^*\n]+)\*\*|__([^_\n]+)__|https?:\/\/[^\s<>]+/gi;
@@ -411,7 +411,19 @@ function setBusy(value){
 }
 function updateWorkIndicator(){const waiting=!$('approval').hidden;const label=waiting?($('approval').classList.contains('questionnaire')?'Жду ответа':'Жду разрешения'):$('status').textContent;const el=$('work-indicator');el.textContent=(thread&&thread===localStorage.getItem('eva-work-thread-id')?'Работа · ':'')+label;el.dataset.state=waiting?'waiting':label.includes('Нет соединения')?'offline':label.includes('Остановлено')?'stopped':busy?'working':'idle'}
 new MutationObserver(updateWorkIndicator).observe($('status'),{childList:true,characterData:true,subtree:true});new MutationObserver(updateWorkIndicator).observe($('approval'),{attributes:true,attributeFilter:['hidden']});updateWorkIndicator();
-function userHistoryText(content){
+function userHistoryText(content,context={}){
+ // Hide only the game's complete, validated suffix in the UI. Leave the rollout intact.
+ function visibleText(text){
+  if(!text.includes(' Евы, игровой снимок] '))return text;
+  const marker=/\n\n\[(?:Дом|Комната) Евы, игровой снимок\] ([^\n]+)\nЕсли выбираешь одно игровое действие, добавь в самом конце \[town ([0-9a-f-]{36}) ID USE\] из nearby\. Действие выполнится при получении ответа в (?:комнате|городе)\.\s*$/i.exec(text);
+  if(!marker)return text;
+  try{
+   const scene=JSON.parse(marker[1]);
+   if(!Array.isArray(scene.nearby)||typeof scene.location!=='string')return text;
+   context.token=marker[2];
+   return text.slice(0,marker.index).trimEnd()||scene.location;
+  }catch{return text}
+ }
  const images=new Set(content.filter(part=>part.type==='localImage').map(part=>part.path));
  const parts=[];
  for(const item of content){
@@ -425,7 +437,7 @@ function userHistoryText(content){
    const at=text.lastIndexOf(marker);
    const body=at<0?text:text.slice(0,at);
    const files=at<0?'':text.slice(at+marker.length);
-   if(body)parts.push(body);
+   if(body)parts.push(visibleText(body));
    for(const path of files.split('\n')){
     if(path&&!images.has(path))parts.push(imagePathAllowed(path)?'![Фото]('+path+')':path);
    }
@@ -433,8 +445,61 @@ function userHistoryText(content){
  }
  return parts.join('\n');
 }
-function history(t){renderingHistory=true;try{const fragment=document.createDocumentFragment();for(const turn of t.turns||[])for(const item of turn.items||[]){if(item.type==='userMessage')message(userHistoryText(item.content||[]),'user',fragment);else if(item.type==='agentMessage')message(item.text||'','agent',fragment)}agent=null;$('messages').replaceChildren(fragment)}finally{renderingHistory=false;scrollToLatest()}}
-async function resumeOrReadEmpty(id){try{return await rpc('thread/resume',{threadId:id},true)}catch(err){if(!/no rollout found for thread id|list_turns is not supported yet/i.test(String(err.message||err)))throw err;const result=await rpc('thread/read',{threadId:id}),t=result?.thread;if(!t||t.id!==id||t.status?.type!=='idle'||t.preview||!Array.isArray(t.turns)||t.turns.length)throw err;return result}}
+function history(t){
+ renderingHistory=true;
+ try{
+  const fragment=document.createDocumentFragment();
+  for(const turn of t.turns||[]){
+   const context={};
+   for(const item of turn.items||[]){
+    if(item.type==='userMessage')message(userHistoryText(item.content||[],context),'user',fragment);
+    if(item.type==='agentMessage'){
+     let text=item.text||'';
+     if(context.token)text=text.replace(/\s*\[town ([0-9a-f-]{36}) [0-9]+ [a-zA-Z]+\]\s*$/i,(whole,id)=>context.token===id?'':whole);
+     if(text)message(text,'agent',fragment);
+    }
+   }
+  }
+  agent=null;$('messages').replaceChildren(fragment);
+ }finally{renderingHistory=false;scrollToLatest()}
+}
+const missingThread=error=>/thread not loaded|thread not found|no rollout found/i.test(error?.message||'');
+async function resumeOrReadEmpty(id,seq){
+ // App-server can still be loading a session after a reconnect. Only
+ // retry a missing subscription, never replay the user's message.
+ const resume=async()=>{
+ try{
+  const result=await rpc('thread/resume',{threadId:id},true);
+  if(result?.thread?.id!==id||!Array.isArray(result.thread.turns))throw Error('Получена неполная история. Попробуй ещё раз.');
+  return result;
+ }catch(error){
+  if(!missingThread(error)&&!/list_turns is not supported yet/i.test(error.message))throw error;
+  let result;
+  try{result=await rpc('thread/read',{threadId:id})}
+  catch(readError){
+   if(missingThread(error)&&missingThread(readError)){
+    const missing=Error('История чата сейчас недоступна. Обнови список или повтори попытку.');
+    missing.unavailable=true;missing.transient=/thread not loaded/i.test(error.message);throw missing;
+   }
+   throw readError;
+  }
+  const t=result?.thread;
+  if(t?.id===id&&t.status?.type==='idle'&&!t.preview&&Array.isArray(t.turns)&&!t.turns.length)return result;
+  // A metadata read alone does not subscribe this WebView to a persisted thread.
+  if(t?.id!==id)throw Error('Не удалось проверить историю чата.');
+  const retry=await rpc('thread/resume',{threadId:id},true);
+  if(retry?.thread?.id!==id||!Array.isArray(retry.thread.turns))throw Error('История пока недоступна.');
+  return retry;
+ }
+ };
+ try{return await resume()}
+ catch(e){
+  if(!e.transient&&!/thread not loaded/i.test(e.message))throw e;
+  await new Promise(resolve=>setTimeout(resolve,300));
+  if(seq!==threadSwitchSequence)return null;
+  return resume();
+ }
+}
 const chatViews=new Map();
 function rememberChatView(){
  if(!thread)return;
@@ -453,9 +518,11 @@ function resumeChatView(id){
   if(view.materials)window.evaShowMaterials?.();
  });
 }
-async function openThread(id){
- const status=$('thread-status');
+const workAlias='@work';
+async function openThread(id,restore=false){
+ const status=$('thread-status'),requested=id;
  if(id===thread){
+  status.textContent='';
   if(pendingOpenThread!==null){
    ++threadSwitchSequence;
    pendingOpenThread=null;
@@ -465,6 +532,7 @@ async function openThread(id){
   }
   $('sidebar').hidden=true;
   updateWorkIndicator();
+  if(busy&&turn)syncActiveTurn();
   return;
  }
  if(!canLeaveChat(true,true)){
@@ -476,10 +544,19 @@ async function openThread(id){
  pendingOpenThread=id;
  threadSwitching=true;
  updateComposerActions();
- status.textContent='Открываю разговор…';
+ delete status.dataset.failed;
+ status.textContent=id===workAlias?'Открываю рабочий чат…':'Открываю разговор…';
  try{
+  if(id===workAlias){
+   const work=await api('/ui/work-thread',{method:'POST',headers:{'Content-Type':'application/json'}});
+   if(seq!==threadSwitchSequence)return;
+   if(!work.threadId)throw Error('Не получен номер рабочего чата.');
+   id=work.threadId;
+   localStorage.setItem('eva-work-thread-id',id);
+   if(id===thread){status.textContent='';$('sidebar').hidden=true;return}
+  }
   const local=id.startsWith('local:');
-  const result=local?null:await resumeOrReadEmpty(id);
+  const result=local?null:await resumeOrReadEmpty(id,seq);
   if(seq!==threadSwitchSequence)return;
   if(!canLeaveChat(true,true)){
    status.textContent='Переключение отложено: сохраните текст или ответьте на запрос';
@@ -491,6 +568,7 @@ async function openThread(id){
   thread=id;
   turn=null;
   localStorage.setItem('eva-current-thread',id);
+  if(!local)rememberRoute(id,EvaTurnRouter.restore(result.thread,isWorkChat(id)));
   journalEnabled=local;
   if(!restoreJournal()){
    if(local)clear();
@@ -513,7 +591,17 @@ async function openThread(id){
   status.textContent='';
   updateWorkIndicator();
  }catch(e){
-  if(seq===threadSwitchSequence)status.textContent='Не удалось открыть разговор: '+e.message;
+  if(seq!==threadSwitchSequence)return;
+  if(restore&&e.unavailable&&!thread&&localStorage.getItem('eva-empty-thread')===id){
+   // A previous app-server terminated before this blank chat got its first message.
+   localStorage.removeItem('eva-empty-thread');
+   if(localStorage.getItem('eva-current-thread')===id)localStorage.removeItem('eva-current-thread');
+   $('status').textContent='На связи';status.textContent='';return;
+  }
+  const reason=missingThread(e)?'История пока недоступна.':e.message;
+  showPanelError('thread-status',Error('Не удалось открыть чат. '+reason),()=>openThread(requested));
+  if(restore&&!thread){$('sidebar').hidden=false;list()}
+  status.scrollIntoView({block:'nearest'});
  }finally{
   if(seq===threadSwitchSequence){
    pendingOpenThread=null;
@@ -528,11 +616,37 @@ const openHomeButton = $('home-open');
 if(!openHomeButton.querySelector('.ui-icon'))openHomeButton.insertAdjacentHTML('afterbegin',uiIcon('home'));
 openHomeButton.hidden = !window.EvaApp?.openHome || window.EvaApp.homeEnabled?.() === false;
 openHomeButton.onclick = () => window.EvaApp.openHome();
-$('work-server-open').onclick=async()=>{const status=$('thread-status');if(!canLeaveChat()){status.textContent='Сначала сохраните текст, завершите отправку или ответьте на запрос';return}status.textContent='Открываю рабочий чат…';try{await api('/ui/open-thread',{method:'POST',headers:{'Content-Type':'application/json'}});status.textContent='Открываю рабочий чат…'}catch(e){status.textContent='Не удалось открыть рабочий чат: '+e.message}};
-async function refreshLimits(){const box=$('limits-content'),button=$('limits-refresh');button.disabled=true;box.textContent='Обновляю…';try{const data=await api('/limits');box.replaceChildren();const row=(title,w)=>{const el=document.createElement('div');el.className='limits-row';const name=document.createElement('span');name.textContent=title;const value=document.createElement('strong');value.textContent=w?`Осталось ${w.remaining}%`:'Нет данных';el.append(name,value);box.append(el);if(w){const small=document.createElement('small');small.className='limits-reset';small.textContent='Сброс: '+new Date(w.resetsAt*1000).toLocaleString(undefined,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});box.append(small)}};row('5 часов',data.fiveHour);row('Неделя',data.week);const info=document.createElement('small');info.className='limits-hint';info.textContent='Общий лимит аккаунта · данные приблизительные';box.append(info)}catch(e){
- const needsAccount=/account authentication required/i.test(e.message);
- box.textContent=needsAccount?'Войди в аккаунт Codex, чтобы увидеть лимиты.':'Лимиты недоступны. Попробуй обновить их позже.';
-}finally{button.disabled=false}}
+$('work-server-open').onclick=()=>{roomChatRequest=null;openThread(workAlias)};
+async function refreshLimits(){
+ const box=$('limits-content'),button=$('limits-refresh');
+ if(button.disabled)return;
+ button.disabled=true;box.setAttribute('aria-busy','true');
+ if(!box.childElementCount)box.textContent='Обновляю…';
+ try{
+  const data=await api('/limits');box.replaceChildren();
+  function row(title,w){
+   const el=document.createElement('div');el.className='limits-row';
+   const name=document.createElement('span');name.textContent=title;
+   const value=document.createElement('strong');value.textContent=w?'Осталось '+w.remaining+'%':'Нет данных';
+   el.append(name,value);box.append(el);
+   if(!w){el.classList.add('unknown');return}
+   const meter=document.createElement('meter');meter.min=0;meter.max=100;meter.value=w.remaining;
+   meter.setAttribute('aria-label',title+' · остаток');
+   if(w.remaining<=20){el.classList.add('low');meter.classList.add('low')}
+   const small=document.createElement('small');small.className='limits-reset';
+   small.textContent='Сброс '+new Date(w.resetsAt*1000).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+   box.append(meter,small);
+  }
+  row('5 часов',data.fiveHour);row('Неделя',data.week);
+  const info=document.createElement('small');info.className='limits-hint';
+  info.textContent='Общий лимит аккаунта · данные приблизительные';
+  if(Number.isFinite(data.observedAt))info.textContent+=' · на '+new Date(data.observedAt).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
+  box.append(info);
+ }catch(e){
+  const needsAccount=/account authentication required/i.test(e.message);
+  box.textContent=needsAccount?'Войди в аккаунт Codex, чтобы увидеть лимиты.':'Лимиты недоступны. Попробуй обновить их позже.';
+ }finally{button.disabled=false;box.removeAttribute('aria-busy')}
+}
 $('limits-refresh').onclick=refreshLimits;
 let chatListRevision=0, chatListLoaded=false;
 const chatStatuses=new Map();
@@ -549,42 +663,122 @@ function refreshThreadLamps(){
  paintChatLamp($('work-server-open'),localStorage.getItem('eva-work-thread-id'));paintChatLamp($('workshop-open'),localStorage.getItem('eva-workshop-thread-id'));
 }
 
-function chatRow(id,title){
+function shortChatName(value){
+ // Thread previews can be truncated before the closing JSON or prompt.
+ const title=String(value||'').split(/\[(?:Дом|Комната) Евы,\s*игровой снимок\]|\[town [\da-f-]{36} /i)[0]
+  .replace(/\s+/g,' ').trim();
+ return title.slice(0,160)||(value?'Дом Евы':'Разговор');
+}
+const chatLabelKey=id=>'eva-chat-label:'+id;
+function chatPreference(id){
+ try{return JSON.parse(localStorage.getItem(chatLabelKey(id)))||{}}catch{return {}}
+}
+function manageChat(id,title,original,opener){
+ const prefs=chatPreference(id);
+ const dialog=document.createElement('dialog');dialog.id='chat-options';dialog.setAttribute('aria-labelledby','chat-options-heading');
+ dialog.innerHTML='<form><header><h2 id="chat-options-heading">Разговор</h2><button type="button" aria-label="Закрыть">'+uiIcon('close')+'</button></header>'+
+  '<label>Название на этом устройстве<input type="text" maxlength="100" autocomplete="off"></label>'+
+  '<label><input type="checkbox"> Закрепить вверху</label><p role="status"></p>'+
+  '<footer><button type="button" class="danger">'+uiIcon('bin')+' Удалить</button><button type="submit">Сохранить</button></footer></form>';
+ const [field,pin]=dialog.querySelectorAll('input');
+ field.placeholder=original;field.value=prefs.name||'';pin.checked=!!prefs.pinned;
+ const close=dialog.querySelector('header button');close.autofocus=true;close.onclick=()=>dialog.close();
+ dialog.querySelector('.danger').onclick=()=>{dialog.close();confirmDeleteThread(id,title)};
+ dialog.querySelector('form').onsubmit=event=>{
+  event.preventDefault();
+  const name=field.value.trim();
+  try{
+   if(!name&&!pin.checked)localStorage.removeItem(chatLabelKey(id));
+   else localStorage.setItem(chatLabelKey(id),JSON.stringify({name,pinned:pin.checked,...(pin.checked?{original}:{})}));
+  }catch{dialog.querySelector('p').textContent='Не хватает места для настроек чата.';return}
+  dialog.close();paintRecentChats();
+  const current=[...$('threads').querySelectorAll('.thread')].find(button=>button.dataset.chatId===id);
+  if(current&&!current.parentElement.hidden){current.focus({preventScroll:true});current.scrollIntoView({block:'nearest'})}
+ };
+ dialog.onclose=()=>{dialog.remove();if(opener.isConnected)opener.focus({preventScroll:true})};
+ document.body.append(dialog);dialog.showModal();
+}
+function chatRow(id,preview){
+ const original=shortChatName(preview),prefs=chatPreference(id),title=prefs.name||original;
  const row=document.createElement('div');row.className='thread-row';
  const button=document.createElement('button');button.type='button';button.className='thread';button.dataset.chatId=id;
- const label=document.createElement('span');label.className='thread-title';label.textContent=title;
- button.append(label);paintChatLamp(button,id);button.onclick=()=>openThread(id);
- const del=document.createElement('button');del.type='button';del.className='thread-delete';del.setAttribute('aria-label','Удалить чат: '+title);
- del.innerHTML='<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"/></svg>';
- del.onclick=()=>confirmDeleteThread(id,title);row.append(button,del);return row;
+ const label=document.createElement('span');label.className='thread-title';
+ if(prefs.pinned){row.classList.add('pinned');label.innerHTML=uiIcon('pin');button.setAttribute('aria-label','Закреплённый чат «'+title+'»')}
+ label.append(document.createTextNode(title));button.append(label);paintChatLamp(button,id);
+ button.onclick=()=>{
+  roomChatRequest=null;
+  openThread(id===localStorage.getItem('eva-work-thread-id')?workAlias:id);
+ };
+ const menu=document.createElement('button');menu.type='button';menu.className='chat-more';
+ menu.setAttribute('aria-haspopup','dialog');menu.setAttribute('aria-label','Параметры чата «'+title+'»');
+ menu.innerHTML=uiIcon('more');menu.onclick=()=>manageChat(id,title,original,menu);
+ row.append(button,menu);return row;
 }
-async function list(){
- const revision=++chatListRevision,box=$('threads');
- if(!chatListLoaded&&!box.childElementCount){renderLocalThreads();$('thread-status').textContent='Загружаю чаты…'}
+const recentChats=new Map();
+let nextChatCursor=null;
+function paintRecentChats(){
+ const rows=document.createDocumentFragment(),work=localStorage.getItem('eva-work-thread-id');
+ for(const [id,title] of recentChats)rows.append(chatRow(id,id===work?'Работа':title));
+ renderLocalThreads(true,rows);
+ const ids=new Set(Array.from(rows.querySelectorAll('.thread'),button=>button.dataset.chatId));
+ // Keep pins reachable even when their page is outside the first 50 results.
+ for(let i=0;i<localStorage.length;i++){
+  const key=localStorage.key(i);
+  if(!key?.startsWith(chatLabelKey('')))continue;
+  const id=key.slice(chatLabelKey('').length),prefs=chatPreference(id);
+  if(!ids.has(id)&&prefs.pinned)rows.append(chatRow(id,prefs.original));
+ }
+ const pinned=rows.querySelectorAll('.pinned');
+ rows.prepend(...pinned);
+ $('threads').replaceChildren(rows);
+ $('older-chats').hidden=!nextChatCursor;
+ refreshThreadLamps();filterChats();
+}
+async function list(append=false){
+ const revision=++chatListRevision,box=$('threads'),more=$('older-chats'),status=$('thread-status');
+ const cursor=append?nextChatCursor:null;
+ more.disabled=true;
+ if(!chatListLoaded&&!box.childElementCount){
+  renderLocalThreads();
+  if(!status.textContent)status.textContent='Загружаю чаты…';
+ }
  try{
-  const result=await rpc('thread/list',{limit:50,sortKey:'updated_at'});
+  const result=await rpc('thread/list',{limit:50,sortKey:'updated_at',...(cursor?{cursor}:{})});
   if(revision!==chatListRevision)return;
-  const rows=document.createDocumentFragment(),work=localStorage.getItem('eva-work-thread-id');
+  if(!Array.isArray(result?.data))throw Error('Неполный список чатов');
+  if(!append)recentChats.clear();
   for(const t of result.data){
    if(t.status?.type==='active')chatStatuses.set(t.id,t.status.activeFlags?.some(f=>f==='waitingOnApproval'||f==='waitingOnUserInput')?'нужен ответ':'работает');else chatStatuses.delete(t.id);
-   rows.append(chatRow(t.id,t.id===work?'Работа':(t.name||t.preview||'Разговор')));
+   recentChats.set(t.id,t.name||t.preview||'Разговор');
   }
-  renderLocalThreads(true,rows);box.replaceChildren(rows);chatListLoaded=true;
-  if($('thread-status').textContent==='Загружаю чаты…')$('thread-status').textContent=box.childElementCount?'':'Пока нет чатов';
-  refreshThreadLamps();
- }catch(e){if(revision===chatListRevision)$('thread-status').textContent='Не удалось обновить чаты: '+e.message}
+  nextChatCursor=result.nextCursor&&result.nextCursor!==cursor?result.nextCursor:null;
+  paintRecentChats();chatListLoaded=true;
+  if(status.textContent==='Загружаю чаты…'||status.dataset.failed==='list'){
+   status.textContent=box.childElementCount?'':'Пока нет чатов';delete status.dataset.failed;
+  }
+ }catch(e){
+  if(revision===chatListRevision&&!threadSwitching){
+   status.dataset.failed='list';
+   showPanelError('thread-status',Error('Не удалось обновить чаты. '+e.message),()=>list(append));
+  }
+ }finally{if(revision===chatListRevision)more.disabled=false}
 }
-function confirmDeleteThread(id,title){if(runningThreads.has(id)||activeGroups.has(id)||[...pendingThreadRequests.values()].some(x=>x.owner===id)){message('Этот чат работает или ждёт ответа. Сначала завершите задачу.');return}if(busy||queued.length||savingDraft||threadSwitching||pendingUploads.size||(id===thread&&($('input').value.trim()||attachments.length))){message('Сначала завершите работу и сохраните текст или вложения.');return}const dialog=document.createElement('dialog');dialog.className='delete-dialog';const p=document.createElement('p');p.textContent='Удалить чат «'+title.slice(0,120)+'»? Историю чата восстановить может быть невозможно.';const cancel=document.createElement('button');cancel.textContent='Отмена';cancel.onclick=()=>dialog.close();const yes=document.createElement('button');yes.textContent='Удалить';yes.onclick=async()=>{if(runningThreads.has(id)||activeGroups.has(id)||[...pendingThreadRequests.values()].some(x=>x.owner===id)){dialog.close();message('Этот чат работает или ждёт ответа. Сначала завершите задачу.');return}if(busy||queued.length||savingDraft||threadSwitching||pendingUploads.size||(id===thread&&($('input').value.trim()||attachments.length))){dialog.close();message('Сначала завершите работу и сохраните текст или вложения.');return}yes.disabled=true;cancel.disabled=true;try{if(!id.startsWith('local:'))await rpc('thread/delete',{threadId:id});localStorage.removeItem('mira-journal:'+id);localStorage.removeItem('mira-external:'+id);localStorage.removeItem('eva-group:'+id);localStorage.removeItem('eva-summary:'+id);if(id===thread){thread=null;turn=null;journalEnabled=false;clear();$('sidebar').hidden=true;message('Чат удалён. Создайте или откройте другой разговор.')}dialog.close();await list()}catch(e){yes.disabled=false;cancel.disabled=false;message('Не удалось удалить чат: '+e.message)}};dialog.addEventListener('close',()=>dialog.remove());dialog.append(p,cancel,yes);document.body.append(dialog);dialog.showModal()}
+$('older-chats').onclick=()=>list(true);
+$('jump-to-chats').onclick=()=>{
+ $('chat-tools').open=false;
+ if(!searchBox.hidden)recentSearch.focus({preventScroll:true});
+ $('sidebar').scrollTop=Math.max(0,searchBox.getBoundingClientRect().top-$('close').getBoundingClientRect().bottom+$('sidebar').scrollTop-12);
+};
+function confirmDeleteThread(id,title){if(runningThreads.has(id)||activeGroups.has(id)||[...pendingThreadRequests.values()].some(x=>x.owner===id)){message('Этот чат работает или ждёт ответа. Сначала завершите задачу.');return}if(busy||queued.length||savingDraft||threadSwitching||pendingUploads.size||(id===thread&&($('input').value.trim()||attachments.length))){message('Сначала завершите работу и сохраните текст или вложения.');return}const dialog=document.createElement('dialog');dialog.className='delete-dialog';const p=document.createElement('p');p.textContent='Удалить чат «'+title.slice(0,120)+'»? Историю чата восстановить может быть невозможно.';const cancel=document.createElement('button');cancel.textContent='Отмена';cancel.onclick=()=>dialog.close();const yes=document.createElement('button');yes.textContent='Удалить';yes.onclick=async()=>{if(runningThreads.has(id)||activeGroups.has(id)||[...pendingThreadRequests.values()].some(x=>x.owner===id)){dialog.close();message('Этот чат работает или ждёт ответа. Сначала завершите задачу.');return}if(busy||queued.length||savingDraft||threadSwitching||pendingUploads.size||(id===thread&&($('input').value.trim()||attachments.length))){dialog.close();message('Сначала завершите работу и сохраните текст или вложения.');return}yes.disabled=true;cancel.disabled=true;try{if(!id.startsWith('local:'))await rpc('thread/delete',{threadId:id});localStorage.removeItem(chatLabelKey(id));recentChats.delete(id);chatViews.delete(id);localStorage.removeItem('mira-journal:'+id);localStorage.removeItem('mira-external:'+id);localStorage.removeItem('eva-group:'+id);localStorage.removeItem('eva-summary:'+id);if(localStorage.getItem('eva-current-thread')===id)localStorage.removeItem('eva-current-thread');if(id===thread){thread=null;turn=null;journalEnabled=false;clear();$('sidebar').hidden=true;message('Чат удалён. Создайте или откройте другой разговор.')}dialog.close();await list()}catch(e){yes.disabled=false;cancel.disabled=false;message('Не удалось удалить чат: '+e.message)}};dialog.addEventListener('close',()=>dialog.remove());dialog.append(p,cancel,yes);document.body.append(dialog);dialog.showModal()}
 const recentSearch=document.createElement('input');
 recentSearch.type='search';
-recentSearch.placeholder='Поиск по недавним чатам';
+recentSearch.placeholder='Найти чат';
 recentSearch.setAttribute('aria-label',recentSearch.placeholder);
 const searchBox=document.createElement('label');
 searchBox.id='recent-search';
 searchBox.innerHTML=uiIcon('search');
 searchBox.append(recentSearch);
 const noMatches=document.createElement('p');
-noMatches.textContent='Чатов с таким названием нет';
 noMatches.hidden=true;
 noMatches.setAttribute('role','status');
 $('thread-status').before(searchBox,noMatches);
@@ -599,6 +793,7 @@ function filterChats(){
  }
  const hasChats=$('threads').childElementCount>0;
  searchBox.hidden=!hasChats;
+ noMatches.textContent=nextChatCursor?'Среди загруженных чатов совпадений нет':'Чатов с таким названием нет';
  noMatches.hidden=!hasChats||found>0||!recentSearch.value.trim();
  if(hasChats&&$('thread-status').textContent==='Пока нет чатов')$('thread-status').textContent='';
 }
@@ -611,8 +806,8 @@ recentSearch.onkeydown=event=>{
 };
 new MutationObserver(filterChats).observe($('threads'),{childList:true});
 const sidebar=$('sidebar'),sidebarBackdrop=$('sidebar-backdrop');function syncSidebarBackdrop(){sidebarBackdrop.hidden=sidebar.hidden;$('top-panel').hidden=sidebar.hidden;$('header-toggle').setAttribute('aria-expanded',String(!sidebar.hidden))}new MutationObserver(syncSidebarBackdrop).observe(sidebar,{attributes:true,attributeFilter:['hidden']});sidebarBackdrop.onclick=()=>{sidebar.hidden=true};syncSidebarBackdrop();
-$('menu').onclick=()=>{recentSearch.value='';filterChats();if(!threadSwitching)$('thread-status').textContent='';$('sidebar').hidden=false;refreshThreadLamps();$('close').focus();list();if($('chat-tools').open)refreshLimits()};$('close').onclick=()=>$('sidebar').hidden=true;
-$('new').onclick=async()=>{if(!canLeaveChat()){$('thread-status').textContent='Сначала сохраните текст, завершите отправку или ответьте на запрос';return}if(modelProvider!=='codex'){detachCurrentChat();newLocalThread();renderPendingRequest();return}const seq=++threadSwitchSequence;threadSwitching=true;updateComposerActions();$('thread-status').textContent='Создаю разговор…';try{const x=await rpc('thread/start',{cwd:'/root'});if(seq!==threadSwitchSequence)return;if(queued.length||savingDraft||pendingUploads.size||attachments.length||$('input').value.trim()||!$('approval').hidden){$('thread-status').textContent='Разговор создан; откройте его после сохранения текста или ответа на запрос';return}detachCurrentChat();thread=x.thread.id;turn=null;localStorage.setItem('eva-current-thread',thread);journalEnabled=false;clear();renderPendingRequest();updateWorkIndicator();$('sidebar').hidden=true;message('Я на связи.');$('thread-status').textContent=''}catch(e){$('thread-status').textContent='Не удалось создать разговор: '+e.message}finally{if(seq===threadSwitchSequence){threadSwitching=false;updateComposerActions()}}};
+$('menu').onclick=()=>{recentSearch.value='';filterChats();if(!threadSwitching)$('thread-status').textContent='';$('sidebar').hidden=false;$('sidebar').scrollTop=0;$('chat-tools').open=false;refreshThreadLamps();$('close').focus({preventScroll:true});list()};$('close').onclick=()=>$('sidebar').hidden=true;
+$('new').onclick=async()=>{if(!canLeaveChat()){$('thread-status').textContent='Сначала сохраните текст, завершите отправку или ответьте на запрос';return}if(modelProvider!=='codex'){detachCurrentChat();newLocalThread();renderPendingRequest();return}const seq=++threadSwitchSequence;threadSwitching=true;updateComposerActions();$('thread-status').textContent='Создаю разговор…';try{const x=await rpc('thread/start',{cwd:'/root'});if(seq!==threadSwitchSequence)return;if(queued.length||savingDraft||pendingUploads.size||attachments.length||$('input').value.trim()||!$('approval').hidden){$('thread-status').textContent='Разговор создан; откройте его после сохранения текста или ответа на запрос';return}detachCurrentChat();thread=x.thread.id;turn=null;localStorage.setItem('eva-current-thread',thread);localStorage.setItem('eva-empty-thread',thread);journalEnabled=false;clear();renderPendingRequest();updateWorkIndicator();$('sidebar').hidden=true;message('Я на связи.');$('thread-status').textContent=''}catch(e){$('thread-status').textContent='Не удалось создать разговор: '+e.message}finally{if(seq===threadSwitchSequence){threadSwitching=false;updateComposerActions()}}};
 $('attach-files').onclick=()=>$('file').click();
 $('file').onchange=e=>{const files=Array.from(e.target.files||[]);e.target.value='';for(const f of files){if(attachments.length+pendingUploads.size>=20){message('Можно прикрепить не больше 20 файлов.');break}if(f.size>25*1024*1024){message('Файл «'+f.name+'» превышает 25 МБ.');continue}const id=++uploadSequence,controller=new AbortController();pendingUploads.set(id,{name:f.name,size:f.size,controller});renderAttachmentChips();api('/upload',{method:'POST',headers:{'x-file-name':encodeURIComponent(f.name)},body:f,signal:controller.signal}).then(x=>{if(!pendingUploads.has(id))return;attachments.push({name:f.name,path:x.path,image:f.type.startsWith('image/')||imagePathAllowed(x.path),mime:f.type,size:f.size})}).catch(err=>{if(err.name!=='AbortError')message('Не удалось загрузить «'+f.name+'»: '+err.message)}).finally(()=>{pendingUploads.delete(id);renderAttachmentChips()})}};
 
@@ -673,9 +868,17 @@ async function sendItem(item){
    externalContext.map(entry=>(entry.role==='user'?'Пользователь: ':'Ева: ')+entry.content).join('\n\n')+
    '\n\nНовое сообщение пользователя:\n':'';
   agent=null;
-  const options=codexTurnOptions(item);
-  const {turn:{id:started}}=await rpc('turn/start',{threadId:thread,input:codexInput(item,prefix,options.model),spoken:item.spoken,...options});
-  rememberWorkModel(thread,started,options.model);
+  const target=thread;
+  await settingsLoaded;
+  if(!codexModels.length)await loadCodexModels();
+  const route=routeFor(item,target,externalContext.length>0);
+  const full=localStorage.getItem('eva-codex-access')==='full';
+  const options={...route.options,approvalPolicy:full?'never':'on-request',
+    sandboxPolicy:full?{type:'dangerFullAccess'}:{type:'readOnly'}};
+  const {turn:{id:started}}=await rpc('turn/start',{threadId:target,input:codexInput(item,prefix,options.model),spoken:item.spoken,...options});
+  if(localStorage.getItem('eva-empty-thread')===target)localStorage.removeItem('eva-empty-thread');
+  rememberRoute(target,route.context);
+  rememberWorkModel(target,started,route);
   if(externalContext.length)localStorage.removeItem(pendingKey());
   if(!endedTurns.has(started)){
    turn=started;runningThreads.set(thread,started);
@@ -700,6 +903,8 @@ async function steerItem(item,target,bubble){
  try{
   const result=await rpc('turn/steer',{...target,input:codexInput(item,'',workProgress.get(target.threadId)?.requestedModel),clientUserMessageId:item.id});
   if(result.turnId!==target.expectedTurnId)throw Error('Codex вернул другой ход');
+  // Steering updates the topic for later requests without restarting this turn.
+  rememberRoute(target.threadId,routeFor(item,target.threadId,false).context);
   finishDraft(item);
  }catch(error){
   item.label.remove();
@@ -727,7 +932,7 @@ let lastSendPress=null, voiceSubmission=false;
 $('send').addEventListener('pointerdown',()=>{lastSendPress=performance.now()});
 function recordSendTiming(entry){try{const key='eva-send-timings',old=JSON.parse(localStorage.getItem(key)||'[]');const items=Array.isArray(old)?old:[];items.push(entry);localStorage.setItem(key,JSON.stringify(items.slice(-20)))}catch{}}
 const LOCAL_DRAFT_PREFIX='eva-pending-message:';
-function saveLocalDraft(item){try{localStorage.setItem(LOCAL_DRAFT_PREFIX+item.id,JSON.stringify({id:item.id,txt:item.txt,files:item.files,threadId:item.threadId,serverDraft:!!item.serverDraft}));return true}catch{return false}}
+function saveLocalDraft(item){try{localStorage.setItem(LOCAL_DRAFT_PREFIX+item.id,JSON.stringify({createdAt:Date.now(),id:item.id,txt:item.txt,files:item.files,threadId:item.threadId,serverDraft:!!item.serverDraft}));return true}catch{return false}}
 function removeLocalDraft(id){try{localStorage.removeItem(LOCAL_DRAFT_PREFIX+id)}catch{}}
 function localDrafts(){const out=[];try{for(let i=0;i<localStorage.length;i++){const key=localStorage.key(i);if(!key?.startsWith(LOCAL_DRAFT_PREFIX))continue;try{const d=JSON.parse(localStorage.getItem(key));if(d&&typeof d.id==='string'&&typeof d.txt==='string'&&Array.isArray(d.files))out.push(d)}catch{}}}catch{}return out}
 function finishDraft(part){if(part.label)part.label.remove();removeLocalDraft(part.id);if(part.serverDraft)api('/drafts/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:part.id})}).catch(()=>message('Сообщение отправлено, но старая серверная копия осталась в черновиках.'))}
@@ -846,7 +1051,15 @@ function requestUserInput(m){
  }
  const error=document.createElement('div');error.setAttribute('role','status');box.append(error);const submit=document.createElement('button');submit.type='button';submit.className='question-submit';submit.textContent='Ответить';submit.onclick=async()=>{const answers={};for(const entry of entries){const value=entry.value();if(!value){error.textContent='Выберите или впишите ответ на каждый вопрос.';entry.input.focus();return}answers[entry.q.id]={answers:[value]}}submit.disabled=true;error.textContent='Отправляю…';try{await api('/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:m.id,result:{answers}})});box.hidden=true;box.classList.remove('questionnaire');box.replaceChildren();finishPendingRequest(m.id)}catch(e){submit.disabled=false;error.textContent='Не удалось отправить ответ: '+e.message}};box.append(submit);
 }
-const es=new EventSource('/events?token='+encodeURIComponent(token)+(window.NativePhone?'&phone=1':''));es.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==='phone'){if(window.NativePhone)window.NativePhone.run(m.id,m.action,JSON.stringify(m.args));return}if(m.type==='request'){receiveThreadRequest(m);return}if(m.type==='error'){message(m.message);if(modelProvider==='codex')setBusy(false);return}const p=m.params||{};if(m.method==='turn/started'&&p.threadId&&p.turn?.id)runningThreads.set(p.threadId,p.turn.id);if(m.method==='turn/completed'&&p.threadId){const known=runningThreads.get(p.threadId);if(!known||!p.turn?.id||known===p.turn.id)runningThreads.delete(p.threadId);let cleared=false;for(const [id,r] of pendingThreadRequests)if(r.owner===p.threadId){pendingThreadRequests.delete(id);cleared=true}if(cleared&&p.threadId===thread)renderPendingRequest();if(!$('sidebar').hidden)list()}if(p.threadId&&p.threadId!==thread)return;if(m.method==='turn/started'&&p.threadId===thread&&p.turn?.id&&(!turn||turn===p.turn.id)&&!endedTurns.has(p.turn.id)&&modelProvider==='codex'&&!externalController){turn=p.turn.id;setBusy(true)}else if(m.method==='item/agentMessage/delta'){if(!agent)agent=message('','agent');if(agent.lastChild?.nodeType===3)agent.lastChild.appendData(p.delta);else agent.append(document.createTextNode(p.delta));delete agent.dataset.rawText;scheduleJournalSave();scheduleMessageScroll()}else if(m.method==='item/completed'&&p.item?.type==='agentMessage'){if(!agent)message(p.item.text||'','agent');else finishStreamMessage(p.item.text);saveJournal()}else if(m.method==='turn/completed'){const finished=p.turn?.id;if(finished){if(endedTurns.has(finished))return;endedTurns.add(finished);if(endedTurns.size>40)endedTurns.delete(endedTurns.values().next().value);if(turn&&turn!==finished)return}if(thread&&(!finished||runningThreads.get(thread)===finished))runningThreads.delete(thread);
+const es=new EventSource('/events?token='+encodeURIComponent(token)+(window.NativePhone?'&phone=1':''));es.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==='phone'){
+ const bridge=window.NativePhone;
+ if(!bridge)return;
+ if(m.expiresAt!=null){
+  if(!Number.isSafeInteger(m.expiresAt)||m.expiresAt<=Date.now())return;
+  if(bridge.runUntil){bridge.runUntil(m.id,m.action,JSON.stringify(m.args),String(m.expiresAt));return}
+ }
+ bridge.run(m.id,m.action,JSON.stringify(m.args));return;
+}if(m.type==='request'){receiveThreadRequest(m);return}if(m.type==='error'){message(m.message);if(modelProvider==='codex')setBusy(false);return}const p=m.params||{};if(m.method==='turn/started'&&p.threadId&&p.turn?.id)runningThreads.set(p.threadId,p.turn.id);if(m.method==='turn/completed'&&p.threadId){const known=runningThreads.get(p.threadId);if(!known||!p.turn?.id||known===p.turn.id)runningThreads.delete(p.threadId);let cleared=false;for(const [id,r] of pendingThreadRequests)if(r.owner===p.threadId){pendingThreadRequests.delete(id);cleared=true}if(cleared&&p.threadId===thread)renderPendingRequest();if(!$('sidebar').hidden)list()}if(p.threadId&&p.threadId!==thread)return;if(m.method==='turn/started'&&p.threadId===thread&&p.turn?.id&&(!turn||turn===p.turn.id)&&!endedTurns.has(p.turn.id)&&modelProvider==='codex'&&!externalController){turn=p.turn.id;setBusy(true)}else if(m.method==='item/agentMessage/delta'){if(!agent)agent=message('','agent');if(agent.lastChild?.nodeType===3)agent.lastChild.appendData(p.delta);else agent.append(document.createTextNode(p.delta));delete agent.dataset.rawText;scheduleJournalSave();scheduleMessageScroll()}else if(m.method==='item/completed'&&p.item?.type==='agentMessage'){if(!agent)message(p.item.text||'','agent');else finishStreamMessage(p.item.text);saveJournal()}else if(m.method==='turn/completed'){const finished=p.turn?.id;if(finished){if(endedTurns.has(finished))return;endedTurns.add(finished);if(endedTurns.size>40)endedTurns.delete(endedTurns.values().next().value);if(turn&&turn!==finished)return}if(thread&&(!finished||runningThreads.get(thread)===finished))runningThreads.delete(thread);
  if(agent){finishStreamMessage();saveJournal()}
  turn=null;interruptingTurn=null;interruptPending=false;setBusy(false);setTimeout(drainQueue,0);if(p.turn?.status==='failed')message('Ошибка: '+(p.turn.error?.message||'задача не завершена'));else if(p.turn?.status==='interrupted'&&!queued.length){$('status').textContent='Остановлено';message('Остановлено')}}};es.onerror=()=>{$('status').textContent='Нет соединения'};es.onopen=()=>{$('status').textContent=busy?'Работает…':'На связи';if(busy)syncActiveTurn()};
 es.addEventListener('message',event=>{
@@ -861,13 +1074,13 @@ es.addEventListener('message',event=>{
 new MutationObserver(refreshThreadLamps).observe($('work-indicator'),{attributes:true,childList:true,subtree:true,characterData:true});
 let workSwitchTimer=null;
 es.addEventListener('message',e=>{let m;try{m=JSON.parse(e.data)}catch{return}if(m.type!=='open-thread'||typeof m.threadId!=='string'||!/^[0-9a-f-]{36}$/i.test(m.threadId))return;localStorage.setItem('eva-work-thread-id',m.threadId);clearInterval(workSwitchTimer);let attempts=0;const trySwitch=()=>{if(++attempts>120){clearInterval(workSwitchTimer);workSwitchTimer=null;message('Не удалось перейти в рабочий чат: есть незавершённая работа или текст в поле ввода.');return}if(!canLeaveChat())return;clearInterval(workSwitchTimer);workSwitchTimer=null;if(thread!==m.threadId)openThread(m.threadId)};workSwitchTimer=setInterval(trySwitch,1000);trySwitch()});
-(async()=>{try{if(modelProvider!=='codex'){const id=localStorage.getItem('eva-current-thread')||localStorage.getItem('eva-local-last');if(id)try{await openThread(id)}catch{}$('status').textContent='На связи';showSavedDrafts(localDrafts());return;}let s;for(let i=0;i<30;i++){s=await api('/status');if(s.ready)break;await new Promise(r=>setTimeout(r,500))}if(!s.ready)throw Error('Codex не запустился');loadCodexModels();const current=localStorage.getItem('eva-current-thread');if(!threadSwitchSequence&&current)await openThread(current);else if(!threadSwitchSequence){const x=await rpc('thread/list',{limit:1,sortKey:'updated_at'});if(!thread&&!threadSwitchSequence&&x.data.length)await openThread(x.data[0].id);else if(!thread)$('status').textContent='На связи'}const local=localDrafts();if(local.length)showSavedDrafts(local);try{const saved=await api('/drafts');const ids=new Set(local.map(d=>d.id));showSavedDrafts(saved.drafts.filter(d=>!ids.has(d.id)).map(d=>({...d,serverDraft:true})))}catch(e){console.warn('Старые серверные черновики недоступны',e)}}catch(e){message(e.message)}})();
+(async()=>{try{if(modelProvider!=='codex'){const id=localStorage.getItem('eva-current-thread')||localStorage.getItem('eva-local-last');if(id)try{await openThread(id)}catch{}$('status').textContent='На связи';showSavedDrafts(localDrafts());return;}let s;for(let i=0;i<30;i++){s=await api('/status');if(s.ready)break;await new Promise(r=>setTimeout(r,500))}if(!s.ready)throw Error('Codex не запустился');loadCodexModels();const current=localStorage.getItem('eva-current-thread');if(!threadSwitchSequence&&current)await openThread(current===localStorage.getItem('eva-work-thread-id')?workAlias:current,true);else if(!threadSwitchSequence){const x=await rpc('thread/list',{limit:1,sortKey:'updated_at'});if(!thread&&!threadSwitchSequence&&x.data.length)await openThread(x.data[0].id,true);else if(!thread)$('status').textContent='На связи'}const local=localDrafts();if(local.length)showSavedDrafts(local);try{const saved=await api('/drafts');const ids=new Set(local.map(d=>d.id));showSavedDrafts(saved.drafts.filter(d=>!ids.has(d.id)).map(d=>({...d,serverDraft:true})))}catch(e){console.warn('Старые серверные черновики недоступны',e)}}catch(e){message(e.message)}})();
 
 // Voice uses the browser's own recognition and speech services.
 const SpeechRecognition=window.EvaNativeRecognition||window.SpeechRecognition||window.webkitSpeechRecognition;
 let recognition=null, voiceEnabled=localStorage.getItem('voiceOutput')==='1';
 function voiceState(){$('voice-output').innerHTML=uiIcon(voiceEnabled?'volume':'mute');$('voice-output').classList.toggle('active',voiceEnabled);$('voice-output').title=voiceEnabled?'Отключить озвучивание':'Читать ответы вслух';$('voice-output').setAttribute('aria-pressed',String(voiceEnabled));$('voice-output').setAttribute('aria-label',voiceEnabled?'Озвучивание ответов включено, выключить':'Включить озвучивание ответов без микрофона')}
-voiceState();loadVoiceSettings();$('voice-output').onclick=()=>{unlockAudio();if(!voiceSynth){message('Озвучивание не поддерживается этим браузером');return}voiceEnabled=!voiceEnabled;localStorage.setItem('voiceOutput',voiceEnabled?'1':'0');saveVoiceSettings();voiceState();if(!voiceEnabled)stopVoice()};
+voiceState();const settingsLoaded=loadVoiceSettings();$('voice-output').onclick=()=>{unlockAudio();if(!voiceSynth){message('Озвучивание не поддерживается этим браузером');return}voiceEnabled=!voiceEnabled;localStorage.setItem('voiceOutput',voiceEnabled?'1':'0');saveVoiceSettings();voiceState();if(!voiceEnabled)stopVoice()};
 function speechInputError(error){
  if(error==='not-allowed'||error==='service-not-allowed')return 'Для диктовки разреши доступ к микрофону в настройках Android.';
  if(error==='no-speech')return 'Не расслышала. Попробуй ещё раз.';
@@ -904,14 +1117,196 @@ es.addEventListener('message',e=>{const m=JSON.parse(e.data);if(voiceEnabled&&m.
 const taskPanel=$('tasks-panel');let taskCache=[];
 function taskPost(url,body){return api(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})}
 function dueLabel(due){return due?new Date(due).toLocaleString('ru-RU',{dateStyle:'medium',timeStyle:'short'}):'Без срока'}
-async function loadTasks(){try{const x=await api('/tasks');taskCache=x.tasks;renderTasks();checkReminders()}catch(e){if(!taskPanel.hidden)message('Задачи: '+e.message)}}
-function renderTasks(){const box=$('tasks-list');box.replaceChildren();const sorted=[...taskCache].sort((a,b)=>Number(a.done)-Number(b.done)||(a.due||'9999').localeCompare(b.due||'9999'));if(!sorted.length){box.textContent='Задач пока нет';return}for(const task of sorted){const row=document.createElement('div');row.className='task-row'+(task.done?' done':'');const check=document.createElement('input');check.type='checkbox';check.checked=task.done;check.setAttribute('aria-label','Задача выполнена');check.onchange=async()=>{try{await taskPost('/tasks/update',{id:task.id,done:check.checked});await loadTasks()}catch(e){alert(e.message)}};const text=document.createElement('div');text.textContent=task.title;const date=document.createElement('small');date.textContent=dueLabel(task.due);text.append(date);const del=document.createElement('button');del.textContent='✕';del.setAttribute('aria-label','Удалить задачу');del.onclick=async()=>{if(!confirm('Удалить задачу «'+task.title+'»?'))return;try{await taskPost('/tasks/delete',{id:task.id});await loadTasks()}catch(e){alert(e.message)}};row.append(check,text,del);box.append(row)}}
-$('tasks-open').onclick=()=>{taskPanel.hidden=false;loadTasks()};$('tasks-close').onclick=()=>{taskPanel.hidden=true};
-$('task-form').onsubmit=async e=>{e.preventDefault();const title=$('task-title').value.trim(),date=$('task-due').value;if(!title)return;try{await taskPost('/tasks',{title,due:date?new Date(date).toISOString():null});$('task-form').reset();await loadTasks()}catch(e){alert(e.message)}};
-$('notifications').onclick=async()=>{if(!('Notification'in window)){alert('Этот браузер не поддерживает уведомления');return}try{const result=await Notification.requestPermission();$('notifications').textContent=result==='granted'?'Уведомления включены':'Уведомления не разрешены';checkReminders()}catch(e){alert(e.message)}};
-async function checkReminders(){if(!('Notification'in window)||Notification.permission!=='granted')return;for(const t of taskCache){if(t.done||!t.due||Date.parse(t.due)>Date.now())continue;const key='notified:'+t.id+':'+t.due;if(localStorage.getItem(key))continue;localStorage.setItem(key,'pending');try{if('serviceWorker'in navigator){const reg=await navigator.serviceWorker.ready;await reg.showNotification('Напоминание',{body:t.title,tag:t.id})}else new Notification('Напоминание',{body:t.title,tag:t.id});localStorage.setItem(key,'sent')}catch(e){localStorage.removeItem(key);console.warn('Notification unavailable',e)}}}
-if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(e=>console.warn('Notifications unavailable',e));
-loadTasks();setInterval(loadTasks,30000);
+let taskLoad=0,taskSaving=false,taskEditing=null,taskPaint='',taskPolling=false;
+const remindersAllowed=()=>window.Notification?.permission==='granted';
+function localMinute(due){
+ if(!due)return '';
+ const d=new Date(due);
+ return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);
+}
+function showPanelError(target,error,retry){
+ const status=$(target);
+ status.textContent=error.message||String(error);
+ if(retry){
+  const button=document.createElement('button');button.type='button';button.textContent='Повторить';
+  button.onclick=retry;status.append(' ',button);
+ }
+}
+async function loadTasks(background=false){
+ if(taskSaving||(background&&(taskPolling||(taskPanel.hidden&&!remindersAllowed()))))return;
+ const revision=++taskLoad;
+ taskPolling=true;
+ try{
+  const {tasks}=await api('/tasks');
+  if(revision!==taskLoad)return;
+  taskCache=tasks;
+  if($('task-status').querySelector('button'))$('task-status').textContent='';
+  if(!taskPanel.hidden)renderTasks();
+  checkReminders();
+ }catch(e){
+  if(revision===taskLoad&&!taskPanel.hidden)showPanelError('task-status',e,()=>loadTasks());
+ }finally{if(taskLoad===revision)taskPolling=false}
+}
+// Keep edits through WebView recreation. A second window must not clear
+// a more recent draft when it finishes saving an older copy.
+function plannerDraft(kind){
+ const key='eva-planner:'+kind;
+ let seen=null;
+ function read(){
+  try{seen=localStorage.getItem(key);return JSON.parse(seen)}catch{return null}
+ }
+ function write(fields){
+  try{
+   const next=fields?JSON.stringify(fields):null;
+   if(next===seen)return;
+   if(localStorage.getItem(key)!==seen){
+    if(next)$(kind+'-status').textContent='В другом окне есть черновик. Сохрани текущие правки перед выходом.';
+    return;
+   }
+   if(next)localStorage.setItem(key,next);else localStorage.removeItem(key);
+   seen=next;
+  }catch{if(fields)$(kind+'-status').textContent='Нет места для черновика. Сохрани правки перед выходом.'}
+ }
+ return {read,write};
+}
+const taskDraft=plannerDraft('task');
+function keepTaskDraft(){
+ const title=$('task-title').value,date=$('task-due').value;
+ const changed=title!==(taskEditing?.title||'')||date!==localMinute(taskEditing?.due);
+ $('task-cancel').hidden=!taskEditing&&!changed;
+ taskDraft.write(changed?{title,date,original:taskEditing}:null);
+}
+$('task-form').addEventListener('input',keepTaskDraft);
+function setTaskEditing(task){
+ taskDraft.write(null);taskEditing=task;
+ $('task-title').value=task?.title||'';
+ $('task-due').value=localMinute(task?.due);
+ $('task-save').textContent=task?'Сохранить':'Добавить';
+ $('task-cancel').hidden=!task;
+ $('task-status').textContent='';
+ if(task){taskPanel.scrollTop=0;$('task-title').focus()}
+}
+async function mutateTask(path,input,onSuccess){
+ if(taskSaving)return;
+ taskSaving=true;taskPolling=false;++taskLoad;
+ const controls=taskPanel.querySelectorAll('input,button:not(#tasks-close,#notifications)');
+ controls.forEach(c=>c.disabled=true);
+ $('task-status').textContent='Сохраняю…';
+ try{
+  await taskPost(path,input);
+  $('task-status').textContent='';
+  onSuccess?.();
+ }catch(e){
+  showPanelError('task-status',e);
+  return;
+ }finally{taskSaving=false;controls.forEach(c=>c.disabled=false)}
+ await loadTasks();
+}
+function renderTasks(){
+ const box=$('tasks-list'),now=Date.now();
+ const byDue=t=>t.due?Date.parse(t.due):Infinity;
+ const sorted=[...taskCache].sort((a,b)=>Number(a.done)-Number(b.done)||byDue(a)-byDue(b));
+ const stamp=JSON.stringify(sorted.map(t=>[t.id,t.title,t.done,t.due,byDue(t)<now]));
+ if(taskPaint===stamp)return;
+ taskPaint=stamp;box.replaceChildren();
+ if(!sorted.length){box.textContent='Задач пока нет';return}
+ const completed=sorted.filter(t=>t.done).length;
+ let group;
+ for(const task of sorted){
+  if(group!==task.done){
+   group=task.done;
+   const heading=document.createElement('h3');
+   heading.textContent=group?'Выполнено · '+completed:'В плане · '+(sorted.length-completed);
+   box.append(heading);
+  }
+  const row=document.createElement('div');row.className='task-row'+(task.done?' done':'');
+  const label=document.createElement('label'),check=document.createElement('input');
+  check.type='checkbox';check.checked=task.done;label.append(check);
+  check.setAttribute('aria-label',(task.done?'Вернуть в план «':'Завершить «')+task.title+'»');
+  check.onchange=()=>{
+   const done=check.checked;check.checked=task.done;
+   mutateTask('/tasks/update',{id:task.id,done});
+  };
+  const edit=document.createElement('button');edit.type='button';edit.className='task-edit';
+  edit.setAttribute('aria-label','Изменить задачу «'+task.title+'»');
+  edit.onclick=()=>{
+   if(taskEditing?.id===task.id){taskPanel.scrollTop=0;$('task-title').focus();return}
+   if(($('task-title').value.trim()||$('task-due').value)&&!confirm('Заменить несохранённый текст задачи?'))return;
+   setTaskEditing(task);
+  };
+  const name=document.createElement('span');name.textContent=task.title;
+  const date=document.createElement('small'),late=!task.done&&byDue(task)<now;
+  date.textContent=(late?'Просрочено · ':'')+dueLabel(task.due);
+  date.classList.toggle('overdue',late);edit.append(name,date);
+  const del=document.createElement('button');del.type='button';del.className='planner-delete';
+  del.innerHTML=uiIcon('bin');del.setAttribute('aria-label','Удалить задачу «'+task.title+'»');
+  del.onclick=()=>{
+   if(confirm('Удалить задачу «'+task.title+'»?'))mutateTask('/tasks/delete',{id:task.id},()=>{
+    if(taskEditing?.id===task.id)setTaskEditing(null);
+   });
+  };
+  row.append(label,edit,del);box.append(row);
+ }
+}
+$('tasks-open').onclick=()=>{taskPanel.hidden=false;loadTasks()};
+$('tasks-close').onclick=()=>{taskPanel.hidden=true};
+$('task-cancel').onclick=()=>{
+ if(($('task-title').value===(taskEditing?.title||'')&&$('task-due').value===localMinute(taskEditing?.due))||confirm('Отменить несохранённые изменения?'))setTaskEditing(null);
+};
+function restoreTaskDraft(){
+ const saved=taskDraft.read(),original=saved?.original;
+ if(typeof saved?.title!=='string'||typeof saved.date!=='string')return;
+ if(original&&(!original.id||original.due&&!Number.isFinite(Date.parse(original.due))))return;
+ taskEditing=original||null;
+ $('task-title').value=saved.title;$('task-due').value=saved.date;
+ $('task-save').textContent=taskEditing?'Сохранить':'Добавить';
+ $('task-cancel').hidden=false;
+ $('task-status').textContent='Восстановила черновик. Проверь срок.';
+}
+restoreTaskDraft();
+$('task-form').onsubmit=e=>{
+ e.preventDefault();
+ const title=$('task-title').value.trim(),date=$('task-due').value;
+ if(!title){$('task-status').textContent='Напиши, что сделать.';return}
+ const due=date===localMinute(taskEditing?.due)?taskEditing?.due||null:date?new Date(date).toISOString():null;
+ if(date!==localMinute(due)){$('task-status').textContent='Проверь время с учётом перевода часов.';return}
+ const input={title,due};
+ if(taskEditing)Object.assign(input,{id:taskEditing.id,original:{title:taskEditing.title,due:taskEditing.due}});
+ mutateTask(taskEditing?'/tasks/edit':'/tasks',input,()=>setTaskEditing(null));
+};
+function updateNotifications(){
+ const supported='Notification'in window,button=$('notifications');
+ button.hidden=!supported;button.disabled=remindersAllowed();
+ button.textContent=remindersAllowed()?'Уведомления включены':window.Notification?.permission==='denied'?'Уведомления заблокированы':'Включить уведомления';
+ taskPanel.querySelector('.task-note').textContent=supported?'Напоминания работают, пока эта страница открыта.':'В этом окне уведомления недоступны. Сроки видны в списке задач.';
+}
+$('notifications').onclick=async()=>{
+ try{
+  if(Notification.permission==='denied'){$('task-status').textContent='Разреши уведомления в настройках браузера.';return}
+  await Notification.requestPermission();updateNotifications();checkReminders();
+ }catch(e){showPanelError('task-status',e)}
+};
+const pendingReminders=new Set();
+async function checkReminders(){
+ if(!remindersAllowed())return;
+ for(const t of taskCache){
+  if(t.done||!t.due||Date.parse(t.due)>Date.now())continue;
+  const key='notified:'+t.id+':'+t.due;
+  if(localStorage.getItem(key)==='sent'||pendingReminders.has(key))continue;
+  pendingReminders.add(key);
+  try{
+   const reg=await navigator.serviceWorker?.getRegistration?.();
+   if(reg?.active&&reg.showNotification)await reg.showNotification('Напоминание',{body:t.title,tag:t.id});
+   else new Notification('Напоминание',{body:t.title,tag:t.id});
+   localStorage.setItem(key,'sent');
+  }catch(e){if(!taskPanel.hidden)$('task-status').textContent='Не удалось показать напоминание. Проверь разрешения.'}
+  finally{pendingReminders.delete(key)}
+ }
+}
+if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').then(()=>loadTasks(true)).catch(e=>console.warn('Notifications unavailable',e));
+updateNotifications();loadTasks(true);
+setInterval(()=>{if(!document.hidden||remindersAllowed())loadTasks(true)},30000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){updateNotifications();loadTasks(true)}});
 
 // Conversation mode alternates listening, sending and speaking.
 let conversation=false, convoRecognizer=null, convoSpeaking=false, convoTimer=null, convoGeneration=0, assistantGreeting=false, voiceAwaitUser=false;
@@ -1030,12 +1425,74 @@ function makeUtterance(text){
  };
  return u;
 }
-function refreshVoices(){const sel=$('voice-select'),saved=localStorage.getItem('voiceName')??'';sel.replaceChildren(new Option('Системный голос по умолчанию',''));if(sileroAvailable)sel.add(new Option('Ксения — Silero','silero-kseniya'));for(const v of voiceSynth.getVoices()){const o=new Option(v.name+' ('+v.lang+(v.localService===false?' · онлайн':'')+')',v.voiceURI);sel.add(o)}sel.value=[...sel.options].some(o=>o.value===saved)?saved:''}
-function syncVoiceControls(){const silero=$('voice-select').value==='silero-kseniya';$('voice-pitch').disabled=silero;const note=$('voice-controls-note');note.hidden=!silero;note.textContent=silero?'Для Ксении скорость меняет также высоту голоса. Отдельная настройка высоты пока недоступна.':''}
+function refreshVoices(){
+ const sel=$('voice-select'),saved=localStorage.getItem('voiceName')??'';
+ sel.replaceChildren(new Option(voiceSynth?'Системный голос по умолчанию':'Голос недоступен',''));
+ if(sileroAvailable)sel.add(new Option('Ксения — Silero','silero-kseniya'));
+ for(const v of voiceSynth?.getVoices()||[]){
+  sel.add(new Option(v.name+' ('+v.lang+(v.localService===false?' · онлайн':'')+')',v.voiceURI));
+ }
+ sel.value=[...sel.options].some(o=>o.value===saved)?saved:'';
+ syncVoiceControls();
+}
+function syncVoiceControls(){
+ const silero=$('voice-select').value==='silero-kseniya',available=silero||!!voiceSynth;
+ $('voice-select').disabled=!voiceSynth&&!sileroAvailable;
+ $('voice-pitch').disabled=silero||!available;$('voice-rate').disabled=!available;
+ $('voice-preview').disabled=$('voice-reset').disabled=!available;
+ $('voice-settings').querySelectorAll('.silero-option').forEach(row=>row.hidden=!silero);
+ const note=$('voice-controls-note');note.hidden=available&&!silero;
+ note.textContent=silero?'У Ксении скорость меняет и высоту голоса.':'Синтез речи недоступен. Настройки устройства работают отдельно.';
+ for(const key of ['pitch','rate']){
+  const field=$('voice-'+key),value=Number(field.value).toFixed(1).replace('.',',')+'×';
+  $('voice-'+key+'-value').textContent=field.disabled?'—':value;
+  field.setAttribute('aria-valuetext',value);
+  field.style.setProperty('--level',100*(field.valueAsNumber-Number(field.min))/(Number(field.max)-Number(field.min))+'%');
+ }
+}
 let wakeStatusTimer=null;
-function setupWakeControls(){if(!window.NativeVoice?.wakeEnabled)return;let box=$('eva-wake-settings');if(!box){box=document.createElement('section');box.id='eva-wake-settings';const title=document.createElement('strong');title.textContent='Вызов по слову «Ева»';const desc=document.createElement('p');desc.textContent='При включении микрофон ожидает слово локально, даже когда окно закрыто. Это расходует заряд батареи; доступность зависит от Android.';const button=document.createElement('button');button.id='eva-wake-toggle';button.type='button';const status=document.createElement('p');status.id='eva-wake-status';status.setAttribute('role','status');button.onclick=()=>{window.NativeVoice.setWakeEnabled(!window.NativeVoice.wakeEnabled());updateWakeControls()};box.append(title,desc,button,status);$('voice-settings').append(box)}updateWakeControls();clearInterval(wakeStatusTimer);wakeStatusTimer=setInterval(()=>{if($('voice-settings').hidden){clearInterval(wakeStatusTimer);wakeStatusTimer=null;return}updateWakeControls()},1500)}
+function setupWakeControls(){if(!window.NativeVoice?.wakeEnabled)return;let box=$('eva-wake-settings');if(!box){box=document.createElement('section');box.id='eva-wake-settings';const title=document.createElement('strong');title.textContent='Вызов по слову «Ева»';const desc=document.createElement('p');desc.textContent='При включении микрофон ожидает слово локально, даже когда окно закрыто. Это расходует заряд батареи; доступность зависит от Android.';const button=document.createElement('button');button.id='eva-wake-toggle';button.type='button';const status=document.createElement('p');status.id='eva-wake-status';status.setAttribute('role','status');button.onclick=()=>{window.NativeVoice.setWakeEnabled(!window.NativeVoice.wakeEnabled());updateWakeControls()};box.append(title,desc,button,status);$('voice-settings').append(box)}updateWakeControls();clearInterval(wakeStatusTimer);wakeStatusTimer=setInterval(()=>{if($('voice-settings').hidden){clearInterval(wakeStatusTimer);wakeStatusTimer=null;return}if(!document.hidden)updateWakeControls()},1500)}
 function updateWakeControls(){const on=window.NativeVoice.wakeEnabled();$('eva-wake-toggle').textContent=on?'Выключить ожидание':'Включить ожидание';$('eva-wake-toggle').setAttribute('aria-pressed',String(on));$('eva-wake-status').textContent=window.NativeVoice.wakeStatus()}
-$('voice-settings-open').onclick=()=>{setupWakeControls();if(!voiceSynth){message('Озвучивание недоступно');return}refreshVoices();syncVoiceControls();$('voice-pitch').value=localStorage.getItem('voicePitch')||'0.7';$('voice-rate').value=localStorage.getItem('voiceRate')||'1';$('voice-settings').hidden=false};$('voice-settings-close').onclick=()=>{$('voice-settings').hidden=true};$('voice-select').onchange=e=>{localStorage.setItem('voiceName',e.target.value);saveVoiceSettings();syncVoiceControls()};$('voice-pitch').oninput=e=>(localStorage.setItem('voicePitch',e.target.value),saveVoiceSettings());$('voice-rate').oninput=e=>(localStorage.setItem('voiceRate',e.target.value),saveVoiceSettings());$('voice-preview').onclick=()=>{unlockAudio();if(conversation){message('Выключите разговор перед прослушиванием голоса');return}stopVoice();playVoice('Привет. Я готова помочь.',()=>{})};if(voiceSynth)voiceSynth.addEventListener('voiceschanged',refreshVoices);
+let sampleSerial=null;
+function resetSample(){
+ $('voice-preview').textContent='Прослушать';sampleSerial=null;
+}
+function stopSample(){
+ if(sampleSerial!==null&&sampleSerial===voiceSerial)stopVoice();
+ resetSample();
+}
+$('voice-settings-open').onclick=()=>{
+ $('voice-preview-status').textContent='';
+ $('voice-pitch').value=localStorage.getItem('voicePitch')||'0.7';
+ $('voice-rate').value=localStorage.getItem('voiceRate')||'1';
+ refreshVoices();setupWakeControls();$('voice-settings').hidden=false;
+};
+$('voice-settings-close').onclick=()=>{
+ stopSample();clearInterval(wakeStatusTimer);wakeStatusTimer=null;
+ $('voice-settings').hidden=true;
+};
+$('voice-select').onchange=e=>{stopSample();localStorage.setItem('voiceName',e.target.value);saveVoiceSettings();syncVoiceControls()};
+for(const [id,key] of [['voice-pitch','voicePitch'],['voice-rate','voiceRate']]){
+ $(id).oninput=e=>{localStorage.setItem(key,e.target.value);syncVoiceControls();saveVoiceSettings()};
+}
+$('voice-reset').onclick=()=>{
+ stopSample();
+ if(!$('voice-pitch').disabled){$('voice-pitch').value='0.7';$('voice-pitch').dispatchEvent(new Event('input'))}
+ $('voice-rate').value='1';$('voice-rate').dispatchEvent(new Event('input'));
+};
+$('voice-preview').onclick=()=>{
+ if(sampleSerial!==null){stopSample();return}
+ unlockAudio();
+ if(conversation){$('voice-preview-status').textContent='Заверши разговор перед прослушиванием.';return}
+ $('voice-preview-status').textContent='';
+ let finished=false;
+ playVoice('Привет. Это Ева. Как меня слышно?',error=>{
+  finished=true;resetSample();
+  if(error)$('voice-preview-status').textContent='Не удалось прослушать голос. Проверь синтез речи на устройстве.';
+ });
+ if(!finished){sampleSerial=voiceSerial;$('voice-preview').textContent='Остановить'}
+};
+if(voiceSynth)voiceSynth.addEventListener('voiceschanged',refreshVoices);
 
 let voiceAudio=null,voiceAbort=null,voiceSerial=0,voiceContext=null,voiceIsAudible=false,voiceAnalyser=null;
 function setVoiceAudible(value){if(voiceIsAudible===value)return;voiceIsAudible=value;if(value&&avatarSpeech)avatarSpeech.started=performance.now();updateAvatar();refreshVoiceButton();if(value)startAvatarMouth();else{stopAvatarMouth();voiceAnalyser=null;setTimeout(tryShowAvatarEmotion,0)}}
@@ -1043,13 +1500,13 @@ function unlockAudio(){try{const C=window.AudioContext||window.webkitAudioContex
 // The first user gesture unlocks playback even when narration was restored from settings.
 function unlockVoiceOnGesture(){if(!voiceContext||voiceContext.state==='suspended')unlockAudio()}
 document.addEventListener('pointerdown',unlockVoiceOnGesture,{capture:true,passive:true});document.addEventListener('keydown',unlockVoiceOnGesture,{capture:true});
-function stopVoice(){voiceSerial++;avatarSpeech=null;resetAvatarReaction();setVoiceAudible(false);if(voiceAbort){voiceAbort.abort();voiceAbort=null}if(voiceAudio){try{voiceAudio.stop()}catch{}voiceAudio=null}if(voiceSynth)voiceSynth.cancel()}
+function stopVoice(){if(sampleSerial!==null)resetSample();voiceSerial++;avatarSpeech=null;resetAvatarReaction();setVoiceAudible(false);if(voiceAbort){voiceAbort.abort();voiceAbort=null}if(voiceAudio){try{voiceAudio.stop()}catch{}voiceAudio=null}if(voiceSynth)voiceSynth.cancel()}
 function speechText(text){return text.replace(/```[\s\S]*?```/g,' Фрагмент кода. ').replace(/!\[([^\]]*)\]\([^)]*\)/g,'$1').replace(/\[([^\]]+)\]\([^)]*\)/g,'$1').replace(/https?:\/\/\S+/g,' ссылка ').replace(/`([^`]+)`/g,'$1').replace(/(^|\n)\s{0,3}#{1,6}\s+/g,'$1').replace(/(^|\n)\s*[-+*]\s+/g,'$1').replace(/[*_~#`|]+/g,'').replace(/\n{3,}/g,'\n\n').replace(/[ \t]{2,}/g,' ').trim()}
 function speakSystem(text,serial,done){
  if(!voiceSynth)throw Error('Системный голос недоступен');
  const speech=makeUtterance(text);
  speech.onstart=()=>{if(serial===voiceSerial)setVoiceAudible(true)};
- speech.onend=speech.onerror=()=>{if(serial===voiceSerial){setVoiceAudible(false);done()}};
+ speech.onend=speech.onerror=event=>{if(serial===voiceSerial){setVoiceAudible(false);done(event?.error)}};
  voiceSynth.speak(speech);
 }
 async function playVoice(text,done){
@@ -1059,7 +1516,7 @@ async function playVoice(text,done){
  stopVoice();avatarPendingEmotion=emotion;prepareAvatarSpeech(text);
  const serial=voiceSerial,voice=localStorage.getItem('voiceName');
  if(voice!=='silero-kseniya'){
-  try{speakSystem(text,serial,done)}catch(error){message(error.message);done()}
+  try{speakSystem(text,serial,done)}catch(error){message(error.message);done(error)}
   return;
  }
  try{
@@ -1097,7 +1554,7 @@ async function playVoice(text,done){
    conversationStatus('Переключаю голос…');
    try{speakSystem(text,serial,done);return}catch{}
   }
-  done();
+  done(error);
  }
 }
 
@@ -1253,8 +1710,27 @@ function clearIdlePose(){avatarStage.classList.remove('avatar-idle-yawn','avatar
 
 
 // Reconcile an active response after the browser was backgrounded or reconnected.
-let syncingTurn=false;
-async function syncActiveTurn(){if(syncingTurn||steering||!busy||!thread||!turn)return;syncingTurn=true;const expected=turn,threadId=thread;try{const data=await rpc('thread/read',{threadId,includeTurns:true});if(steering||turn!==expected||thread!==threadId)return;const found=(data.thread.turns||[]).find(t=>t.id===expected);if(!found||found.status!=='inProgress'){
+let syncingTurn=null,syncRetry=0;
+async function syncActiveTurn(attempt=0){
+ if(steering||!busy||!thread||!turn)return;
+ const expected=turn,threadId=thread,seq=threadSwitchSequence;
+ if(syncingTurn?.expected===expected&&syncingTurn.seq===seq)return;
+ clearTimeout(syncRetry);
+ const request=syncingTurn={expected,seq};
+ const current=()=>!steering&&turn===expected&&thread===threadId&&syncingTurn===request;
+ const controller=new AbortController();
+ const timeout=setTimeout(()=>controller.abort(),30000);
+ try{
+  let data;
+  try{data=await rpc('thread/read',{threadId,includeTurns:true},true,expected,controller.signal)}
+  catch(e){
+   if(!current()||!missingThread(e))throw e;
+   data=await rpc('thread/resume',{threadId},true,undefined,controller.signal);
+  }
+  if(!current())return;
+  if(data?.thread?.id!==threadId||!Array.isArray(data.thread.turns))throw Error('Неполная история');
+  const found=data.thread.turns.find(t=>t.id===expected);
+  if(!found||found.status!=='inProgress'){
  const next=data.thread.turns.find(entry=>entry.status==='inProgress');
  if(next){
   turn=next.id;runningThreads.set(threadId,turn);
@@ -1263,7 +1739,8 @@ async function syncActiveTurn(){if(syncingTurn||steering||!busy||!thread||!turn)
  }
  interruptingTurn=null;interruptPending=false;setBusy(Boolean(next));
  if(journalEnabled){
-  restoringJournal=true;history(data.thread);restoringJournal=false;restoreJournal();
+  try{restoringJournal=true;history(data.thread)}finally{restoringJournal=false}
+  restoreJournal();
  }else{
   history(data.thread);
   for(const item of queued){
@@ -1274,7 +1751,17 @@ async function syncActiveTurn(){if(syncingTurn||steering||!busy||!thread||!turn)
  if(found?.status==='failed')message('Ответ не завершился: '+(found.error?.message||'ошибка'));
  else if(found?.status==='interrupted')message('Ответ был остановлен');
  if(!next)setTimeout(drainQueue,0);
-}}catch(e){/* Retry on the next reconnect or foreground event. */}finally{syncingTurn=false}}
+  }
+ }catch(e){
+  if(!current())return;
+  if(attempt<2&&!document.hidden){
+   syncRetry=setTimeout(()=>{if(turn===expected&&thread===threadId)syncActiveTurn(attempt+1)},800*(attempt+1));
+  }else if(!document.hidden)$('status').textContent='Не удалось обновить ответ. Открой чат ещё раз.';
+ }finally{
+  clearTimeout(timeout);
+  if(syncingTurn===request)syncingTurn=null;
+ }
+}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncActiveTurn()});
 
 // Keep the portrait and composer inside the portion not covered by the IME.
@@ -1312,18 +1799,23 @@ function chatFadeStops(bounds,figure){
 function bindChatFade(){
  const viewport=$('messages-viewport'),messages=$('messages');
  const figure=avatarStage.querySelector('.avatar-figure');
- let frame=null,previous='';
+ let frame=null,previous='',fadeStart=0;
  function schedule(){
   if(frame!==null)return;
   frame=requestAnimationFrame(()=>{
    frame=null;
-   const b=figure.getBoundingClientRect();
-   const {start,end}=mouthVisible()&&!document.body.matches('.keyboard-open,.finding')&&viewport.clientHeight>380&&b.height>0&&b.width>0&&messages.querySelector('.message')
+   // Imported models and personal images occupy the whole stage. Their
+   // hidden stock drawing cannot supply bounds or visibility for the chat.
+   const custom=document.body.matches('.eva-model-portrait,.eva-custom-portrait');
+   const b=(custom?avatarStage:figure).getBoundingClientRect();
+   const visible=custom?!document.hidden&&!avatarStage.hidden&&!document.body.matches('.eva-pet-chat'):mouthVisible();
+   const {start,end}=visible&&!document.body.matches('.keyboard-open,.finding')&&viewport.clientHeight>380&&b.height>0&&b.width>0&&messages.querySelector('.message')
     ?chatFadeStops(viewport.getBoundingClientRect(),b)
     :{start:0,end:0};
    const key=start+':'+end;
    if(key===previous)return;
    previous=key;
+   fadeStart=start;
    const nearBottom=messages.scrollHeight-messages.clientHeight-messages.scrollTop<=2;
    viewport.style.setProperty('--chat-fade-start',start+'px');
    viewport.style.setProperty('--chat-fade-end',end+'px');
@@ -1332,12 +1824,25 @@ function bindChatFade(){
   });
  }
  const resize=new ResizeObserver(schedule);
- resize.observe(viewport);resize.observe(figure);
+ resize.observe(viewport);resize.observe(figure);resize.observe(avatarStage);
  const changed=new MutationObserver(schedule);
  changed.observe(messages,{childList:true});
  changed.observe(avatarStage,{attributes:true,attributeFilter:['hidden']});
  changed.observe(document.body,{attributes:true,attributeFilter:['class']});
  document.addEventListener('visibilitychange',schedule);
+ // On a cold start the first message can precede /appearance. Resolving
+ // the pending portrait changes neither the stage size nor its classes.
+ document.addEventListener('eva-personal-portrait',schedule);
+ document.addEventListener('eva-model-portrait',schedule);
+ // A CSS mask hides the pixels, but links and actions underneath are still
+ // clickable. Only the completely transparent region belongs to the avatar.
+ viewport.addEventListener('click',event=>{
+   if(!fadeStart||event.defaultPrevented||event.button!==0||event.detail===0||!event.target.closest('.message,.info'))return;
+   if(event.clientY>=viewport.getBoundingClientRect().top+fadeStart||window.getSelection()?.toString())return;
+   const mask=getComputedStyle(viewport).maskImage;
+   if(!mask||mask==='none')return;
+   event.preventDefault();event.stopPropagation();figure.click();
+ },true);
  schedule();
 }
 bindChatFade();
@@ -1359,7 +1864,9 @@ function clearAvatarExpression(){
 function tryShowAvatarEmotion(){
  if(!avatarPendingEmotion||busy||convoSpeaking||voiceIsAudible||avatarActivity||!mouthVisible())return;
  const pose=avatarPendingEmotion;avatarPendingEmotion=null;clearTimeout(avatarHappyTimer);
- chatPortrait.emote(pose);avatarHappyTimer=setTimeout(clearAvatarExpression,4500);
+ const mode=$('expression-mode')?.value || 'full';
+ if(mode==='off'){clearAvatarExpression();return}
+ chatPortrait.emote(pose,mode==='face');avatarHappyTimer=setTimeout(clearAvatarExpression,mode==='face'?2400:4500);
 }
 
 // One context-sensitive control for recording and stopping work or speech.
@@ -1370,27 +1877,39 @@ $('chat-tools').addEventListener('toggle',()=>{if($('chat-tools').open)refreshLi
 $('top-panel').addEventListener('click',e=>{const button=e.target.closest('button');if(button&&button.id!=='menu')sidebar.hidden=true});
 refreshVoiceButton();
 
-let codexModels=[];
-function simpleRequest(item){
- if(item.files.length||getPending().length)return false;
- const t=(item.txt||'').trim().toLocaleLowerCase('ru').replace(/^(?:привет[,! ]+)?[её]ва[,! ]+/, '').replace(/[.!?]+$/,'').trim();
- if(!t||t.length>120||/[\n\r<>\[\]{}]/.test(t)||/\b(?:https?:\/\/)?[^\s]+@[^\s]+/.test(t))return false;
- if(/(?:проект|сервер|код|ключ|парол|банк|деньг|доступ|удали|очист|измени|установи|скачай|отправь|напиши|проверь|проанализ|сравни|найди в интернете|прочитай|обнови|переведи|перевод)/i.test(t))return false;
- if(/(?:\sи\s|\sа потом\s|\sзатем\s|\sпосле этого\s)/.test(t))return false;
- const exact=/^(?:привет|здравствуй|доброе утро|добрый день|добрый вечер|спокойной ночи|как дела|как ты|как настроение|что делаешь|что ты умеешь|расскажи анекдот|спасибо|благодарю|включи музыку|включи мою волну|поставь мою волну|открой яндекс[ .-]?музыку|следующий трек|предыдущий трек|переключи песню|поставь музыку на паузу|пауза|возобнови музыку|какой заряд|сколько заряда|включи фонарик|выключи фонарик)$/;
- const timer=/^(?:поставь|запусти|включи) таймер на [а-яё0-9 -]{1,40}$/;
- const open=/^открой (?:приложение |сайт |страницу |настройки )?[а-яёa-z0-9 .:_\/-]{1,65}$/;
- const search=/^(?:найди|покажи) [а-яёa-z0-9 .,-]{1,60} на карте$/;
- return exact.test(t)||timer.test(t)||open.test(t)||search.test(t);
+let codexModels=[],modelsLoading=null,catalogUnavailable=false;
+const routeContexts=new Map();
+function isWorkChat(id){
+ return !!id && [localStorage.getItem('eva-work-thread-id'),localStorage.getItem('eva-workshop-thread-id')].includes(id);
 }
-function codexTurnOptions(item){
- const full=localStorage.getItem('eva-codex-access')==='full',main=localStorage.getItem('eva-codex-model')||codexModels.find(x=>x.isDefault)?.model||'',light=codexModels.find(x=>x.model==='gpt-6-luna');
- const useLight=localStorage.getItem('eva-auto-model')!=='0'&&light&&simpleRequest(item),model=useLight?light.model:main;
- const details=codexModels.find(x=>x.model===model),requested=localStorage.getItem('eva-main-effort')||'default';
- const supported=details?.supportedReasoningEfforts||[];
- const effort=useLight?(supported.some(x=>x.reasoningEffort==='low')?'low':details?.defaultReasoningEffort):(requested!=='default'&&supported.some(x=>x.reasoningEffort===requested)?requested:details?.defaultReasoningEffort);
- return {approvalPolicy:full?'never':'on-request',sandboxPolicy:full?{type:'dangerFullAccess'}:{type:'readOnly'},...(model?{model}:{}),...(effort?{effort}:{})};
+function rememberRoute(id,context){
+ routeContexts.delete(id);
+ if(context)routeContexts.set(id,context);
+ if(routeContexts.size>30)routeContexts.delete(routeContexts.keys().next().value);
 }
+function routeFor(item,id,pending){
+ const settings={};
+ for(const k of ['eva-codex-model','eva-main-effort','eva-auto-model'])settings[k]=localStorage.getItem(k);
+ return EvaTurnRouter.choose({models:codexModels,settings,text:item.txt,files:item.files,pending,
+   work:isWorkChat(id),previous:routeContexts.get(id)});
+}
+function routeLabel(route){
+ const {model,effort}=route.options;
+ const name=codexModels.find(m=>m.model===model)?.displayName||model||'Модель чата';
+ return [name,effort,route.reason].filter(Boolean).join(' · ');
+}
+function renderRouting(){
+ const auto=$('auto-model').checked;
+ $('effort-label').textContent=auto?'Предел усилия':'Усилие модели';
+ $('routing-note').textContent=auto
+  ? 'Ева учитывает смысл, вложения и задачу в этом чате. По умолчанию предел — xhigh. Для долгой работы можно выбрать Persistent.'
+  : 'Все новые запросы Codex идут на выбранную модель с указанным усилием.';
+ const probe=$('routing-test').value.trim();
+ $('routing-result').textContent=probe?routeLabel(routeFor({txt:probe,files:[]},thread,!!getPending().length)):'';
+ $('routing-rules').hidden=!auto;
+}
+$('routing-test').addEventListener('input',renderRouting);
+$('routing-test').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation()}});
 function renderEfforts(model){
  const labels={minimal:'Минимальное',low:'Низкое',medium:'Среднее',high:'Высокое',
   xhigh:'Очень высокое',max:'Максимальное',ultra:'Ultra · делегирование задач',
@@ -1405,35 +1924,182 @@ function renderEfforts(model){
  }
  select.disabled=select.options.length===1;
 }
-function renderCodexOptions(){const mode=localStorage.getItem('eva-codex-access')==='full'?'full':'standard';$('codex-access').value=mode;$('codex-access-description').textContent=mode==='full'?'Без песочницы и обычных запросов подтверждения: Ева сможет читать и изменять файлы, выполнять команды и обращаться к сети с правами приложения.':'Чтение в песочнице; действия за её пределами требуют подтверждения.';const el=$('codex-model'),saved=localStorage.getItem('eva-codex-model')||'';el.replaceChildren();if(!codexModels.length){renderEfforts(null);el.add(new Option('Список недоступен',''));$('codex-model-status').textContent='Не удалось получить список моделей. Перезапустите приложение и попробуйте снова.';return}for(const m of codexModels)el.add(new Option((m.displayName||m.model)+(m.isDefault?' — по умолчанию':''),m.model));const selected=codexModels.find(m=>m.model===saved)||codexModels.find(m=>m.isDefault)||codexModels[0];el.value=selected.model;renderEfforts(selected);if(!saved||!codexModels.some(m=>m.model===saved))localStorage.setItem('eva-codex-model',selected.model);$('codex-model-status').textContent='Доступность зависит от вашей учётной записи.'}
-async function loadCodexModels(){try{let cursor=null,items=[];do{const page=await rpc('model/list',{limit:100,...(cursor?{cursor}:{})});items.push(...(page.data||[]));cursor=page.nextCursor}while(cursor&&items.length<500);codexModels=items.filter(m=>!m.hidden&&typeof m.model==='string'&&m.model);renderCodexOptions()}catch(e){codexModels=[];renderCodexOptions()}}
-$('auto-model').checked=localStorage.getItem('eva-auto-model')!=='0';$('auto-model').onchange=e=>{localStorage.setItem('eva-auto-model',e.target.checked?'1':'0');saveVoiceSettings()};
-$('codex-effort').value=localStorage.getItem('eva-main-effort')||'default';$('codex-effort').onchange=e=>{localStorage.setItem('eva-main-effort',e.target.value);saveVoiceSettings()};
+function renderCodexOptions(){renderRouting();const mode=localStorage.getItem('eva-codex-access')==='full'?'full':'standard';$('codex-access').value=mode;$('codex-access-description').textContent=mode==='full'?'Без песочницы и обычных запросов подтверждения: Ева сможет читать и изменять файлы, выполнять команды и обращаться к сети с правами приложения.':'Чтение в песочнице; действия за её пределами требуют подтверждения.';const el=$('codex-model'),saved=localStorage.getItem('eva-codex-model')||'';el.replaceChildren();el.disabled=!codexModels.length;$('codex-retry').hidden=!!modelsLoading||!catalogUnavailable;
+ if(!codexModels.length){
+  renderEfforts(null);el.add(new Option(modelsLoading?'Загрузка…':'Список недоступен',''));
+  $('codex-model-status').textContent=modelsLoading?'Запрашиваю доступные модели…':'Не удалось получить список. Предыдущий выбор сохранён.';return;
+ }for(const m of codexModels)el.add(new Option((m.displayName||m.model)+(m.isDefault?' — по умолчанию':''),m.model));const selected=codexModels.find(m=>m.model===saved)||codexModels.find(m=>m.isDefault)||codexModels[0];el.value=selected.model;renderEfforts(selected);if(!saved||!codexModels.some(m=>m.model===saved))localStorage.setItem('eva-codex-model',selected.model);$('codex-model-status').textContent=modelsLoading?'Обновляю список…':catalogUnavailable?
+  'Не удалось обновить список. Показываю последние доступные модели.':'Доступность зависит от вашей учётной записи.';
+}
+function loadCodexModels(){
+ if(modelsLoading)return modelsLoading;
+ const controller=new AbortController();
+ const timeout=setTimeout(()=>controller.abort(),15000);
+ modelsLoading=EvaTurnRouter.catalog(params=>rpc('model/list',params,false,undefined,controller.signal))
+  .then(items=>{
+   catalogUnavailable=!items.length;
+   if(items.length)codexModels=items;
+  })
+  .catch(()=>{catalogUnavailable=true})
+  .finally(()=>{clearTimeout(timeout);modelsLoading=null;renderCodexOptions()});
+ renderCodexOptions();
+ return modelsLoading;
+}
+$('codex-retry').onclick=()=>loadCodexModels();
+$('auto-model').checked=localStorage.getItem('eva-auto-model')!=='0';
+$('auto-model').onchange=e=>{localStorage.setItem('eva-auto-model',e.target.checked?'1':'0');saveVoiceSettings();renderRouting()};
+$('codex-effort').value=localStorage.getItem('eva-main-effort')||'default';
+$('codex-effort').onchange=e=>{localStorage.setItem('eva-main-effort',e.target.value);saveVoiceSettings();renderRouting()};
 $('codex-access').onchange=e=>{localStorage.setItem('eva-codex-access',e.target.value==='full'?'full':'standard');saveVoiceSettings();renderCodexOptions()};
-$('codex-model').onchange=e=>{if(codexModels.some(m=>m.model===e.target.value)){localStorage.setItem('eva-codex-model',e.target.value);renderEfforts(codexModels.find(m=>m.model===e.target.value));saveVoiceSettings()}};
-$('models-open').onclick=async()=>{try{modelInfo=(await api('/models')).providers;renderModelSettings();renderCodexOptions();refreshGroupPanel();$('models-panel').hidden=false;loadCodexModels()}catch(e){message('Настройки моделей: '+e.message)}};
-$('models-close').onclick=()=>$('models-panel').hidden=true;
+$('codex-model').onchange=e=>{if(codexModels.some(m=>m.model===e.target.value)){localStorage.setItem('eva-codex-model',e.target.value);renderEfforts(codexModels.find(m=>m.model===e.target.value));saveVoiceSettings();renderRouting()}};
+let modelRequest=0,modelSaving=false;
+async function openModelSettings(){
+ const request=++modelRequest;
+ $('models-panel').hidden=false;
+ $('provider-status').textContent='Загружаю настройки…';
+ $('model-provider').disabled=true;$('model-config').hidden=true;
+ $('codex-options').hidden=modelProvider!=='codex';
+ loadCodexModels();
+ try{
+  const {providers}=await api('/models');
+  if(request!==modelRequest)return;
+  modelInfo=providers;$('provider-status').textContent='';
+  $('model-provider').disabled=false;
+  renderModelSettings();refreshGroupPanel();
+ }catch(e){if(request===modelRequest)showPanelError('provider-status',e,openModelSettings)}
+}
+$('models-open').onclick=openModelSettings;
+$('models-close').onclick=()=>{
+ ++modelRequest;++catalogRequest;
+ $('model-key').value='';$('models-panel').hidden=true;
+};
 function renderModelSettings(){const select=$('model-provider');select.value=modelProvider;$('codex-options').hidden=modelProvider!=='codex';$('model-config').hidden=modelProvider==='codex';if(modelProvider!=='codex'){const p=modelInfo[modelProvider]||{};$('model-id').value=p.model||'';$('model-key').value='';$('model-key-status').textContent=p.configured?'Ключ сохранён на устройстве':'Ключ ещё не добавлен'}refreshCatalog()}
 $('model-provider').onchange=e=>{if(busy||steering||queued.length){e.target.value=modelProvider;message('Переключить модель можно после завершения ответа');return}modelProvider=e.target.value;updateComposerActions();localStorage.setItem('mira-model',modelProvider);renderModelSettings();window.dispatchEvent(new Event('eva-provider-changed'));message('Модель: '+e.target.selectedOptions[0].textContent)};
-async function saveModel(remove){try{modelInfo=(await api('/models/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider:modelProvider,model:$('model-id').value.trim(),key:$('model-key').value.trim(),remove})})).providers;renderModelSettings();message(remove?'API-ключ удалён':'Настройки модели сохранены')}catch(e){message('Настройки модели: '+e.message)}}
+async function saveModel(remove){
+ if(modelSaving||modelProvider==='codex')return;
+ if(remove&&!confirm('Удалить сохранённый ключ для этого провайдера?'))return;
+ const request=modelRequest;
+ const fields=['model-save','model-delete','model-key','model-id','model-provider'];
+ modelSaving=true;fields.forEach(id=>$(id).disabled=true);
+ $('model-key-status').textContent='Сохраняю…';
+ try{
+  const {providers}=await taskPost('/models/save',{provider:modelProvider,model:$('model-id').value.trim(),key:$('model-key').value.trim(),remove});
+  if(request!==modelRequest)return;
+  modelInfo=providers;renderModelSettings();
+  $('model-key-status').textContent=remove?'Ключ удалён':'Настройки модели сохранены';
+ }catch(e){if(request===modelRequest)$('model-key-status').textContent='Не удалось сохранить. '+e.message}
+ finally{modelSaving=false;fields.forEach(id=>$(id).disabled=false)}
+}
 $('model-save').onclick=()=>saveModel(false);$('model-delete').onclick=()=>saveModel(true);
 async function sendExternal(item){if(item.files.length)throw Error('Вложения во внешних моделях пока не поддерживаются. Выберите Codex.');journalEnabled=true;saveJournal();const all=[...$('messages').querySelectorAll('.message')].map(el=>({role:el.classList.contains('user')?'user':'assistant',content:el.dataset?.rawText??el.textContent}));const controller=new AbortController();externalController=controller;try{const context=await compactContext(all,{provider:modelProvider},controller.signal);const result=await api('/models/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider:modelProvider,messages:context,spoken:item.spoken}),signal:controller.signal});if(controller.signal.aborted)throw new DOMException('Отменено','AbortError');message(result.text,'agent');avatarPendingEmotion=classifyAvatarItem.emotion(result.text);setTimeout(tryShowAvatarEmotion,350);if(result.usage){const u=result.usage;message('Расход модели: вход '+(u.input_tokens??'не указан')+', выход '+(u.output_tokens??'не указан')+' токенов.');}const pending=getPending();pending.push({role:'user',content:item.txt},{role:'assistant',content:result.text});localStorage.setItem(pendingKey(),JSON.stringify(pending));for(const part of item.parts||[item])finishDraft(part);if(conversation){convoSpeaking=true;refreshVoiceButton();const generation=convoGeneration;playVoice(result.text,()=>{if(generation!==convoGeneration)return;convoSpeaking=false;updateAvatar();refreshVoiceButton();if(!busy)convoTimer=setTimeout(listenConversation,150)})}else if(voiceEnabled&&voiceSynth)playVoice(result.text,()=>{})}catch(e){if(e.name==='AbortError'){for(const part of item.parts||[item])if(part.label)part.label.remove();showSavedDrafts(item.parts||[item])}else throw e}finally{externalController=null;setBusy(false);setTimeout(drainQueue,0);if(conversation&&!convoSpeaking)setTimeout(listenConversation,150)}}
 
-let notesCache=[],editingNote=null,noteRecognition=null;
-async function loadNotes(){try{notesCache=(await api('/notes')).notes;renderNotes()}catch(e){$('note-status').textContent='Заметки недоступны: '+e.message}}
-function renderNotes(){const box=$('notes-list'),query=$('notes-search').value.trim().toLocaleLowerCase();box.replaceChildren();const items=[...notesCache].sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).filter(n=>(n.title+' '+n.text).toLocaleLowerCase().includes(query));if(!items.length){box.textContent='Заметок не найдено';return}for(const n of items){const row=document.createElement('div');row.className='note-row';const title=document.createElement('strong');title.textContent=n.title;const text=document.createElement('div');text.textContent=n.text.length>240?n.text.slice(0,240)+'…':n.text;const date=document.createElement('small');date.textContent=new Date(n.updatedAt).toLocaleString();const edit=document.createElement('button');edit.textContent='Открыть';edit.onclick=()=>editNote(n);const del=document.createElement('button');del.textContent='Удалить';del.onclick=async()=>{if(!confirm('Удалить заметку «'+n.title+'»?'))return;try{await taskPost('/notes/delete',{id:n.id});await loadNotes()}catch(e){$('note-status').textContent=e.message}};row.append(title,text,date,edit,del);box.append(row)}}
-function editNote(n){editingNote=n?.id||null;$('note-title').value=n?.title||'';$('note-text').value=n?.text||'';$('note-form').hidden=false;$('note-status').textContent=''}
-$('notes-open').onclick=()=>{$('sidebar').hidden=true;$('notes-panel').hidden=false;loadNotes()};$('notes-close').onclick=()=>{if(noteRecognition)noteRecognition.stop();$('notes-panel').hidden=true};$('notes-new').onclick=()=>editNote(null);$('note-cancel').onclick=()=>{if(noteRecognition)noteRecognition.stop();$('note-form').hidden=true};$('notes-search').oninput=renderNotes;
-$('note-form').onsubmit=async e=>{e.preventDefault();if(noteRecognition){$('note-status').textContent='Сначала остановите диктовку.';return}try{await taskPost('/notes/save',{id:editingNote,title:$('note-title').value,text:$('note-text').value});$('note-form').hidden=true;await loadNotes()}catch(err){$('note-status').textContent=err.message}};
-$('note-mic').onclick=()=>{if(noteRecognition){noteRecognition.stop();return}if(!SpeechRecognition){$('note-status').textContent='Диктовка недоступна; используйте микрофон клавиатуры.';return}if(recognition||convoRecognizer||conversation){$('note-status').textContent='Сначала завершите голосовой разговор или диктовку в чате.';return}const r=new SpeechRecognition();noteRecognition=r;r.lang='ru-RU';r.interimResults=true;r.continuous=true;const base=$('note-text').value.trim(),parts=[];$('note-mic').innerHTML=uiIcon('stop')+'<span>Остановить</span>';$('note-status').textContent='Слушаю…';r.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++)parts[i]=e.results[i][0].transcript.trim();parts.length=e.results.length;$('note-text').value=[base,joinRecognitionParts(parts)].filter(Boolean).join(base?'\n':'')};r.onerror=e=>{$('note-status').textContent=speechInputError(e.error)};r.onend=()=>{noteRecognition=null;$('note-mic').innerHTML=uiIcon('mic')+'<span>Диктовать</span>';if($('note-status').textContent==='Слушаю…')$('note-status').textContent='Проверьте текст перед сохранением.'};try{r.start()}catch(e){noteRecognition=null;$('note-mic').innerHTML=uiIcon('mic')+'<span>Диктовать</span>';$('note-status').textContent=e.message}};
+let notesCache=[],editingNote=null,noteRecognition=null,noteLoad=0,noteSaving=false;
+async function loadNotes(){
+ const revision=++noteLoad;
+ try{
+  const {notes}=await api('/notes');
+  if(revision!==noteLoad)return;
+  notesCache=notes;renderNotes();
+  if($('note-status').querySelector('button'))$('note-status').textContent='';
+ }catch(e){if(revision===noteLoad)showPanelError('note-status',e,()=>loadNotes())}
+}
+function renderNotes(){
+ const box=$('notes-list'),normalize=text=>text.toLocaleLowerCase('ru').replace(/ё/g,'е');
+ const terms=normalize($('notes-search').value.trim()).split(/\s+/);
+ const items=[...notesCache].sort((a,b)=>Date.parse(b.updatedAt)-Date.parse(a.updatedAt)).filter(n=>{
+  const plain=normalize(n.title+' '+n.text);return terms.every(q=>plain.includes(q));
+ });
+ box.replaceChildren();
+ if(!items.length){box.textContent=notesCache.length?'Совпадений нет':'Заметок пока нет';return}
+ for(const n of items){
+  const row=document.createElement('div');row.className='note-row';
+  const edit=document.createElement('button');edit.type='button';edit.className='note-edit';
+  edit.setAttribute('aria-label','Открыть заметку «'+n.title+'»');edit.onclick=()=>editNote(n);
+  const title=document.createElement('strong');title.textContent=n.title;
+  const text=document.createElement('span');text.textContent=n.text.length>240?n.text.slice(0,240)+'…':n.text;
+  const date=document.createElement('small');date.textContent=dueLabel(n.updatedAt);
+  edit.append(title);if(n.text!==n.title)edit.append(text);edit.append(date);
+  const del=document.createElement('button');del.type='button';del.className='planner-delete';
+  del.innerHTML=uiIcon('bin');del.setAttribute('aria-label','Удалить заметку «'+n.title+'»');
+  del.onclick=()=>{
+   if(!noteSaving&&confirm('Удалить заметку «'+n.title+'»?'))mutateNote('/notes/delete',{id:n.id});
+  };
+  row.append(edit,del);box.append(row);
+ }
+}
+function editNote(n){
+ if(noteSaving||!$('note-form').hidden)return;
+ editingNote=n||null;$('note-title').value=n?.title||'';$('note-text').value=n?.text||'';
+ $('note-form').hidden=false;$('note-status').textContent='';$('notes-panel').scrollTop=0;
+}
+const noteDraft=plannerDraft('note');
+function keepNoteDraft(){
+ const title=$('note-title').value,text=$('note-text').value;
+ const changed=title!==(editingNote?.title||'')||text!==(editingNote?.text||'');
+ noteDraft.write(changed?{title,text,original:editingNote}:null);
+}
+$('note-form').addEventListener('input',keepNoteDraft);
+function restoreNoteDraft(){
+ const saved=noteDraft.read();
+ if(typeof saved?.title!=='string'||typeof saved.text!=='string')return;
+ if(saved.original&&(!saved.original.id||!saved.original.updatedAt))return;
+ editNote(saved.original);
+ $('note-title').value=saved.title;$('note-text').value=saved.text;
+ $('note-status').textContent='Восстановила черновик заметки.';
+}
+restoreNoteDraft();
+function closeNoteEditor(){
+ noteDraft.write(null);
+ const current=noteRecognition;
+ noteRecognition=null;
+ if(current){current.abort();$('note-mic').innerHTML=uiIcon('mic')+'<span>Диктовать</span>'}
+ $('note-text').readOnly=false;$('note-form').reset();$('note-form').hidden=true;
+ $('note-status').textContent='';editingNote=null;
+}
+async function mutateNote(path,body){
+ if(noteSaving)return;
+ noteSaving=true;++noteLoad;
+ const controls=$('notes-panel').querySelectorAll('input,textarea,button:not(#notes-close)');
+ controls.forEach(c=>c.disabled=true);
+ $('note-status').textContent='Сохраняю…';
+ try{
+  await taskPost(path,body);
+  if(path==='/notes/save'){$('notes-search').value='';closeNoteEditor()}
+  $('note-status').textContent='';
+ }catch(e){showPanelError('note-status',e);return}
+ finally{noteSaving=false;controls.forEach(c=>c.disabled=false)}
+ await loadNotes();
+}
+$('notes-open').onclick=()=>{
+ $('sidebar').hidden=true;$('notes-panel').hidden=false;
+ if(!noteSaving&&$('note-form').hidden)loadNotes();
+};
+$('notes-close').onclick=()=>{noteRecognition?.stop();$('notes-panel').hidden=true};
+$('notes-new').onclick=()=>editNote(null);
+$('note-cancel').onclick=()=>{
+ const changed=$('note-title').value!==(editingNote?.title||'')||$('note-text').value!==(editingNote?.text||'');
+ if(!changed||confirm('Отменить несохранённые изменения?')){closeNoteEditor();loadNotes()}
+};
+$('notes-search').oninput=renderNotes;
+$('note-form').onsubmit=e=>{
+ e.preventDefault();
+ if(noteRecognition){$('note-status').textContent='Сначала останови диктовку.';return}
+ mutateNote('/notes/save',{id:editingNote?.id||null,expectedUpdate:editingNote?.updatedAt,title:$('note-title').value,text:$('note-text').value});
+};
+$('note-mic').onclick=()=>{if(noteRecognition){noteRecognition.stop();return}if(!SpeechRecognition){$('note-status').textContent='Диктовка недоступна; используйте микрофон клавиатуры.';return}if(recognition||convoRecognizer||conversation){$('note-status').textContent='Сначала завершите голосовой разговор или диктовку в чате.';return}const r=new SpeechRecognition();noteRecognition=r;r.lang='ru-RU';r.interimResults=true;r.continuous=true;const base=$('note-text').value.trim(),parts=[];$('note-mic').innerHTML=uiIcon('stop')+'<span>Остановить</span>';$('note-status').textContent='Слушаю…';r.onresult=e=>{if(noteRecognition!==r)return;for(let i=e.resultIndex;i<e.results.length;i++)parts[i]=e.results[i][0].transcript.trim();parts.length=e.results.length;$('note-text').value=[base,joinRecognitionParts(parts)].filter(Boolean).join(base?'\n':'');keepNoteDraft()};r.onerror=e=>{if(noteRecognition!==r)return;$('note-status').textContent=speechInputError(e.error)};r.onend=()=>{if(noteRecognition!==r)return;noteRecognition=null;$('note-text').readOnly=false;$('note-mic').innerHTML=uiIcon('mic')+'<span>Диктовать</span>';if($('note-status').textContent==='Слушаю…')$('note-status').textContent='Проверьте текст перед сохранением.'};try{$('note-text').readOnly=true;r.start()}catch(e){noteRecognition=null;$('note-text').readOnly=false;$('note-mic').innerHTML=uiIcon('mic')+'<span>Диктовать</span>';$('note-status').textContent=e.message}};
 
-document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;for(const id of ['models-panel','voice-settings','notes-panel','tasks-panel','sidebar','top-panel']){const panel=$(id);if(!panel.hidden){panel.hidden=true;e.preventDefault();break}}});
+// Escape and Android Back use the same close paths (including microphone cleanup).
+document.addEventListener('keydown',event=>{
+ if(event.key!=='Escape'||event.defaultPrevented||event.isComposing)return;
+ if(window.evaChatBack?.()){event.preventDefault();event.stopImmediatePropagation()}
+});
 
 $('accessibility-open').onclick=()=>{if(window.NativePhone&&window.NativePhone.accessibilitySettings)window.NativePhone.accessibilitySettings();else message("Настройка доступна в обновлённом приложении Ева.")};
 
 // The preview uses the same hand-drawn expressions, blinks and gestures as the conversation.
 const avatarPreviewGroups={
  gestures:{label:'Жесты',states:[['Машет рукой','wave'],['Моргание','blink'],['Переводит взгляд','avatar-preview-glance'],['Зевает','avatar-idle-yawn'],['Поправляет волосы','avatar-idle-scratch']]},
+ reactions:{label:'Реакции',states:Object.entries(window.EvaPortrait.reactions).map(([name,reaction])=>[reaction.label,name])},
  expressions:{label:'Мимика',states:[['Улыбка','warm'],['Интерес','curious'],['Радость','joy'],['Смех','laugh'],['Подмигивание','wink'],['Удивление','surprised'],['Скепсис','skeptical'],['Смущение','shy'],['Хитринка','sly'],['Задумчивость','thinking'],['Грусть','sad'],['Облегчение','relieved'],['Восторг','excited'],['Уверенность','confident'],['Усталость','tired'],['Растерянность','confused'],['Недовольство','annoyed'],['Дуется','pout']]},
  activities:{label:'Занятия',states:[['Слушает','avatar-listening'],['Говорит','avatar-speaking'],['Думает','avatar-thinking'],['Читает','avatar-is-reading'],['Ищет','avatar-is-searching'],['Пишет','avatar-is-working'],['В наушниках','avatar-is-music'],['Отдыхает','avatar-idle-calm']]}
 };
@@ -1446,6 +2112,9 @@ const previewName=$('avatar-preview-name'),previewPlay=$('avatar-preview-play');
 function stopPreviewSequence(){
  clearTimeout(avatarPreviewTimer);avatarPreviewTimer=null;previewPlay.setAttribute('aria-pressed','false');previewPlay.textContent='По очереди';
 }
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden&&avatarPreviewActive)stopPreviewSequence();
+});
 function resetPreviewPose(){
  clearTimeout(avatarPreviewBlinkTimer);
  avatarStage.classList.remove(...avatarPreviewClasses,'avatar-multimouth-ready');
@@ -1455,6 +2124,7 @@ function selectPreviewGroup(key){
  stopPreviewSequence();avatarPreviewGroup=key;
  for(const b of previewGroups.children)b.setAttribute('aria-pressed',String(b.dataset.group===key));
  previewButtons.replaceChildren();
+ previewButtons.scrollTop=0;
  for(const state of avatarPreviewGroups[key].states){
    const b=document.createElement('button');b.type='button';b.textContent=state[0];b.dataset.index=String(avatarPreviewStates.indexOf(state));
    b.onclick=()=>{stopPreviewSequence();showAvatarPreview(Number(b.dataset.index))};previewButtons.append(b);
@@ -1464,20 +2134,28 @@ function selectPreviewGroup(key){
 function showAvatarPreview(index){
  const state=avatarPreviewStates[index];if(!avatarPreviewActive||!state)return;
  const seq=++avatarPreviewSequence,[label,cls]=state;
- resetPreviewPose();for(const b of previewButtons.children)b.setAttribute('aria-pressed',String(Number(b.dataset.index)===index));
+ resetPreviewPose();
+ for(const b of previewButtons.children){
+   const selected=Number(b.dataset.index)===index;
+   b.setAttribute('aria-pressed',String(selected));
+   if(selected)b.scrollIntoView({block:'nearest',inline:'nearest'});
+ }
  previewName.textContent=label;
  if(cls==='wave')chatPortrait.wave();
  else if(cls==='blink')chatPortrait.blink(true);
+ else if(Object.hasOwn(window.EvaPortrait.reactions,cls))chatPortrait.play(cls);
  else if(window.EvaPortrait.faceName(cls))chatPortrait.emote(cls);
  else avatarStage.classList.add(cls);
  if(cls==='avatar-speaking'&&!reducedMotion.matches){
    avatarStage.classList.add('avatar-multimouth-ready');
    const line=window.EvaPortrait.speechTrack('Привет. Я на связи.');const start=performance.now();
    function speakFrame(){
-     if(seq!==avatarPreviewSequence||!avatarPreviewActive||document.hidden)return;
-     const pos=(performance.now()-start)/84,cue=window.EvaPortrait.speechCue(line,pos);
-     if(!cue){setMouth();return;}
-     const t=(pos-cue.begin)/(cue.end-cue.begin);setMouth(cue.shape>=0?cue.shape/2:-1,Math.round(cue.strength*Math.sin(Math.PI*t)*5));
+     if(seq!==avatarPreviewSequence||!avatarPreviewActive)return;
+     if(reducedMotion.matches||!mouthVisible()){setMouth();return}
+     const pos=(performance.now()-start)/84;
+     if(pos>=line.duration){setMouth();return;}
+     const pose=window.EvaPortrait.speechPose(line,pos);
+     setMouth(pose?.row??-1,Math.round((pose?.opening??0)*5));
      avatarPreviewBlinkTimer=setTimeout(speakFrame,1000/30);
    }
    speakFrame();
@@ -1514,7 +2192,10 @@ previewPlay.onclick=()=>{
   const state=states[index++];
   showAvatarPreview(avatarPreviewStates.indexOf(state));
   const fullGesture=state[1]==='avatar-idle-scratch'?'hair':state[1]==='avatar-idle-yawn'?'yawn':'';
-  avatarPreviewTimer=setTimeout(next,fullGesture?window.EvaPortrait.gestureTime[fullGesture]+450:3000);
+  const reaction=window.EvaPortrait.reactions[state[1]];
+  const duration=fullGesture?window.EvaPortrait.gestureTime[fullGesture]+450:
+   reaction?reaction.steps.reduce((ms,step)=>ms+840+step.hold,480):3000;
+  avatarPreviewTimer=setTimeout(next,duration);
  }
  next();
 };
@@ -1560,7 +2241,7 @@ window.evaStopAssistant=()=>{if(conversation)$('conversation').click()};
 function groupKey(){return 'eva-group:'+thread}
 function groupSettings(){try{return JSON.parse(localStorage.getItem(groupKey())||'null')||{enabled:false,providers:[],free:'',rounds:1,interval:0}}catch{return {enabled:false,providers:[],free:'',rounds:1,interval:0}}}
 function groupParticipants(s){const all=[];for(const id of s.providers||[])if(['gemini','deepseek','claude','openrouter'].includes(id))all.push({provider:id,label:id});for(const id of String(s.free||'').split(/\n/).map(x=>x.trim()).filter(Boolean)){if(!/^[-\w./:]{1,150}$/.test(id)||!(id==='openrouter/free'||id.endsWith(':free')))throw Error('Укажите бесплатные модели OpenRouter с окончанием :free');all.push({provider:'openrouter',model:id,label:id})}const unique=all.filter((v,i,a)=>a.findIndex(x=>x.provider===v.provider&&x.model===v.model)===i);if(!unique.length||unique.length>4)throw Error('Выберите от одной до четырёх моделей');return unique}
-function setupGroupPanel(){const panel=document.createElement('details');panel.id='group-settings';panel.innerHTML='<summary>Общий чат моделей</summary><label><input id="group-enabled" type="checkbox"> Отвечают выбранные модели</label><div id="group-providers"></div><label>Бесплатные модели OpenRouter (по одной на строку)<textarea id="group-free" rows="3" placeholder="openrouter/free"></textarea></label><label>Раундов <input id="group-rounds" type="number" min="1" max="5000" value="1"></label><label>Пауза между сообщениями, секунд <input id="group-interval" type="number" min="0" max="120" value="0"></label><p class="task-note">До 4 моделей и 5000 раундов. Модели говорят по очереди и видят предыдущие ответы. Каждый ответ — отдельный запрос. Остановить можно кнопкой остановки. Codex и инструменты в этих раундах не участвуют.</p><button type="button" id="group-save">Применить к этому чату</button><p id="group-status" class="task-note" aria-live="polite"></p>';document.querySelector('#models-panel').append(panel);for(const [id,label] of [['openrouter','OpenRouter — настроенная модель'],['gemini','Gemini'],['deepseek','DeepSeek'],['claude','Claude']]){const l=document.createElement('label');const cb=document.createElement('input');cb.type='checkbox';cb.value=id;cb.className='group-provider';l.append(cb,document.createTextNode(' '+label));$('group-providers').append(l)}$('group-save').onclick=()=>{try{if(!thread)throw Error('Сначала создайте или откройте чат');const s={enabled:$('group-enabled').checked,providers:[...document.querySelectorAll('.group-provider:checked')].map(x=>x.value),free:$('group-free').value.trim(),rounds:Number($('group-rounds').value),interval:Number($('group-interval').value)};if(s.enabled)groupParticipants(s);if(!Number.isInteger(s.rounds)||s.rounds<1||s.rounds>5000||!Number.isInteger(s.interval)||s.interval<0||s.interval>120)throw Error('Проверьте число раундов и паузу');localStorage.setItem(groupKey(),JSON.stringify(s));updateComposerActions();$('group-status').textContent='Настройки сохранены для этого чата';}catch(e){$('group-status').textContent=e.message}}}
+function setupGroupPanel(){const panel=document.createElement('details');panel.id='group-settings';panel.innerHTML='<summary>Общий чат моделей</summary><label class="group-toggle"><input id="group-enabled" type="checkbox"> Отвечают выбранные модели</label><div id="group-providers"></div><label>Бесплатные модели OpenRouter (по одной на строку)<textarea id="group-free" rows="3" placeholder="openrouter/free"></textarea></label><label>Раундов <input id="group-rounds" type="number" min="1" max="5000" value="1"></label><label>Пауза между сообщениями, секунд <input id="group-interval" type="number" min="0" max="120" value="0"></label><p class="task-note">До 4 моделей и 5000 раундов. Модели говорят по очереди и видят предыдущие ответы. Каждый ответ — отдельный запрос. Остановить можно кнопкой остановки. Codex и инструменты в этих раундах не участвуют.</p><button type="button" id="group-save">Применить к этому чату</button><p id="group-status" class="task-note" aria-live="polite"></p>';document.querySelector('#models-panel').append(panel);for(const [id,label] of [['openrouter','OpenRouter — настроенная модель'],['gemini','Gemini'],['deepseek','DeepSeek'],['claude','Claude']]){const l=document.createElement('label');const cb=document.createElement('input');cb.type='checkbox';cb.value=id;cb.className='group-provider';l.append(cb,document.createTextNode(' '+label));$('group-providers').append(l)}$('group-save').onclick=()=>{try{if(!thread)throw Error('Сначала создайте или откройте чат');const s={enabled:$('group-enabled').checked,providers:[...document.querySelectorAll('.group-provider:checked')].map(x=>x.value),free:$('group-free').value.trim(),rounds:Number($('group-rounds').value),interval:Number($('group-interval').value)};if(s.enabled)groupParticipants(s);if(!Number.isInteger(s.rounds)||s.rounds<1||s.rounds>5000||!Number.isInteger(s.interval)||s.interval<0||s.interval>120)throw Error('Проверьте число раундов и паузу');localStorage.setItem(groupKey(),JSON.stringify(s));updateComposerActions();$('group-status').textContent='Настройки сохранены для этого чата';}catch(e){$('group-status').textContent=e.message}}}
 function refreshGroupPanel(){const s=thread?groupSettings():{enabled:false,providers:[],free:'',rounds:1,interval:0};$('group-enabled').checked=!!s.enabled;for(const cb of document.querySelectorAll('.group-provider'))cb.checked=(s.providers||[]).includes(cb.value);$('group-free').value=s.free||'';$('group-rounds').value=s.rounds||1;$('group-interval').value=s.interval||0;$('group-status').textContent=thread?'':'Откройте чат, чтобы настроить участников'}
 function groupWait(ms,signal){return new Promise((resolve,reject)=>{if(signal.aborted)return reject(new DOMException('Отменено','AbortError'));const timer=setTimeout(()=>{signal.removeEventListener('abort',stop);resolve()},ms);function stop(){clearTimeout(timer);reject(new DOMException('Отменено','AbortError'))}signal.addEventListener('abort',stop,{once:true})})}
 async function sendGroup(item){
@@ -1618,11 +2299,104 @@ toggle.addEventListener('change',()=>{localStorage.setItem('eva-ui-sounds',toggl
 let chatBackupUnlocked=false,chatBackupTimer=null,chatBackupDialog=null;
 function scheduleLocalBackup(){if(!chatBackupUnlocked)return;clearTimeout(chatBackupTimer);chatBackupTimer=setTimeout(()=>saveLocalBackup().catch(e=>{chatBackupUnlocked=false;const b=$('chat-backup-open');b.title='Ошибка резервной копии: '+e.message;b.querySelector('span').textContent='Ошибка резервной копии чатов'}),1800)}
 async function saveLocalBackup(){if(!chatBackupUnlocked)return;const data={version:1,savedAt:new Date().toISOString(),items:{}};for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&(k.startsWith('mira-journal:')||k.startsWith('mira-external:')))data.items[k]=localStorage.getItem(k)}await api('/backup/local',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})}
-async function openChatBackup(){let state;try{state=await api('/backup/status')}catch(e){message('Резервирование станет доступно после перезапуска приложения: '+e.message);return}chatBackupUnlocked=!!state.unlocked;if(chatBackupDialog)chatBackupDialog.remove();const d=document.createElement('dialog');chatBackupDialog=d;d.className='delete-dialog chat-backup-dialog';const title=document.createElement('h2');title.textContent='Резервные копии чатов';const info=document.createElement('p');info.textContent=state.unlocked?'Копирование включено до перезапуска Евы. Копии хранятся в Documents/Codex/Ева-резерв-чаты.':(state.configured?'Введите пароль, чтобы возобновить копирование. После каждого перезапуска его нужно вводить снова.':'Придумайте пароль для шифрования. После перезапуска Евы его нужно будет вводить снова. Без него копии не восстановить.');const form=document.createElement('form');const pass=document.createElement('input');pass.type='password';pass.autocomplete=state.configured?'current-password':'new-password';pass.placeholder=state.configured?'Пароль копий':'Новый пароль, не менее 10 символов';pass.minLength=10;pass.maxLength=1024;pass.required=true;pass.setAttribute('aria-label',pass.placeholder);const confirm=document.createElement('input');confirm.type='password';confirm.autocomplete='new-password';confirm.placeholder='Повторите пароль';confirm.setAttribute('aria-label',confirm.placeholder);confirm.minLength=10;confirm.maxLength=1024;confirm.required=!state.configured;confirm.hidden=state.configured;const error=document.createElement('p');error.setAttribute('role','status');const submit=document.createElement('button');submit.type='submit';submit.textContent=state.unlocked?'Обновить копии':'Разблокировать и сохранить';const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Закрыть';cancel.onclick=()=>d.close();form.append(pass,confirm,error,submit,cancel);if(state.unlocked){pass.hidden=true;pass.required=false;confirm.hidden=true;confirm.required=false}form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;error.textContent='Создаю зашифрованные копии…';try{if(!state.unlocked){if(!state.configured&&pass.value!==confirm.value)throw Error('Пароли не совпадают');await api('/backup/unlock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pass.value})});chatBackupUnlocked=true;state.unlocked=true}else await api('/backup/unlock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pass.value})});await saveLocalBackup();error.textContent='Зашифрованные копии созданы.';$('chat-backup-open').querySelector('span').textContent='Резервные копии чатов';pass.hidden=true;pass.required=false;confirm.hidden=true;confirm.required=false;submit.hidden=true;info.textContent='Копирование включено до перезапуска Евы. Храните пароль отдельно от телефона.'}catch(err){error.textContent=err.message}finally{pass.value='';confirm.value='';submit.disabled=false}};if(state.unlocked){submit.hidden=true;const refresh=document.createElement('button');refresh.type='button';refresh.textContent='Обновить копию внешних чатов';refresh.onclick=async()=>{try{await saveLocalBackup();error.textContent='Копия внешних чатов обновлена.'}catch(e){error.textContent=e.message}};form.insertBefore(refresh,cancel);const recover=document.createElement('button');recover.type='button';recover.textContent='Извлечь копии в закрытую папку';recover.onclick=async()=>{recover.disabled=true;error.textContent='Расшифровываю…';try{const result=await api('/backup/recover',{method:'POST'});error.textContent='Извлечено файлов: '+result.count+'. Они сохранены в закрытой папке; в списке чатов автоматически не появятся. Путь: '+result.path}catch(e){error.textContent=e.message}finally{recover.disabled=false}};form.insertBefore(recover,cancel)}d.append(title,info,form);document.body.append(d);d.addEventListener('close',()=>{pass.value='';confirm.value='';d.remove();if(chatBackupDialog===d)chatBackupDialog=null});d.showModal()}
+async function openChatBackup(){
+ if(chatBackupDialog?.open)return;
+ const dialog=document.createElement('dialog');chatBackupDialog=dialog;
+ dialog.className='delete-dialog chat-backup-dialog';dialog.setAttribute('aria-labelledby','backup-heading');
+ dialog.innerHTML='<header><h2 id="backup-heading">Резерв чатов</h2><button type="button" aria-label="Закрыть">'+uiIcon('close')+'</button></header>'+
+  '<p class="backup-info"></p><div class="backup-summary" hidden></div><form>'+
+  '<input type="password" minlength="10" maxlength="1024" aria-label="Пароль копий" autocomplete="current-password" required>'+
+  '<input type="password" minlength="10" maxlength="1024" aria-label="Повтор пароля" placeholder="Повтори пароль" autocomplete="new-password">'+
+  '<p role="status"></p><button type="submit">Разблокировать</button>'+
+  '<label class="backup-picker" hidden>Что извлечь<select class="backup-copy"></select></label>'+
+  '<button type="button" class="backup-recover">Извлечь в закрытую папку</button>'+
+  '<button type="button" class="backup-lock">Заблокировать резерв</button></form>';
+ const [pass,repeat]=dialog.querySelectorAll('input'),form=dialog.querySelector('form');
+ const info=dialog.querySelector('.backup-info'),summary=dialog.querySelector('.backup-summary');
+ const [submit,recover,lock]=form.querySelectorAll('button'),status=form.querySelector('p');
+ const picker=form.querySelector('.backup-picker'),copy=picker.querySelector('select');
+ let state=null,working=false;
+ function controls(){
+  for(const field of form.querySelectorAll('input,button,select'))field.disabled=working;
+  if(!state?.unlocked){picker.hidden=true;copy.replaceChildren()}
+  if(!state){
+   pass.hidden=repeat.hidden=recover.hidden=lock.hidden=true;pass.required=repeat.required=false;
+   submit.textContent='Повторить';return;
+  }
+  const enabled=state.unlocked;
+  chatBackupUnlocked=enabled;
+  $('chat-backup-open').querySelector('span').textContent=enabled?'Резерв чатов включён':state.configured?'Разблокировать резерв':'Резервные копии чатов';
+  pass.hidden=enabled;pass.required=!enabled;pass.autocomplete=state.configured?'current-password':'new-password';
+  pass.placeholder=state.configured?'Пароль копий':'Не менее 10 символов';
+  repeat.hidden=enabled||state.configured;repeat.required=!repeat.hidden;
+  lock.hidden=!enabled;recover.hidden=!enabled||!(state.count+state.previous);
+  if(!working&&enabled){
+   const choices=state.copies;
+   picker.hidden=!choices?.length;
+   if(!picker.hidden){
+    const previous=copy.value;
+    copy.replaceChildren(new Option('Все копии ('+choices.length+')',''));
+    for(const item of choices){
+     const label=item.label+' · '+dueLabel(item.at)+(item.previous?' · архив':'');
+     copy.add(new Option(label,item.id));
+    }
+    if(previous&&choices.some(item=>item.id===previous))copy.value=previous;
+   }
+  }
+  submit.textContent=enabled?'Обновить копии':state.configured?'Разблокировать и обновить':'Создать резерв';
+  info.textContent=enabled?'Копирование включено до перезапуска Евы. Извлечение создаёт отдельные файлы и не меняет открытые чаты.':
+   state.configured?'После перезапуска нужен пароль, чтобы продолжить копирование.':
+   'Придумай пароль и храни его отдельно. Без него восстановить копии не получится.';
+  summary.hidden=false;summary.replaceChildren();
+  const stats=document.createElement('strong');
+  stats.textContent='Копии — '+state.count+' · в архиве — '+state.previous+' · '+(state.bytes/1048576).toLocaleString('ru-RU',{maximumFractionDigits:2})+' МиБ';
+  const date=document.createElement('span');
+  date.textContent=state.latest?'Последняя запись · '+dueLabel(state.latest):'Копий пока нет';
+  const path=document.createElement('small');path.textContent='Documents/Codex/Ева-резерв-чаты';
+  summary.append(stats,date,path);
+ }
+ async function run(action){
+  if(working)return;
+  working=true;controls();status.textContent='Проверяю резерв…';
+  let feedback='';
+  try{
+   if(action==='save'&&state){
+    status.textContent='Создаю копии…';
+    if(!state.unlocked){
+     if(!state.configured&&pass.value!==repeat.value)throw Error('Пароли не совпадают');
+     await taskPost('/backup/unlock',{password:pass.value});chatBackupUnlocked=true;
+    }else await taskPost('/backup/refresh',{});
+    clearTimeout(chatBackupTimer);await saveLocalBackup();
+    feedback='Копирование завершено.';
+   }else if(action==='recover'){
+    status.textContent='Извлекаю файлы…';
+    const result=await taskPost('/backup/recover',copy.value?{copies:[copy.value]}:{});
+    feedback='Извлечено файлов — '+result.count+'. Папка '+result.path;
+   }else if(action==='lock'){
+    clearTimeout(chatBackupTimer);await taskPost('/backup/lock',{});chatBackupUnlocked=false;
+    feedback='Копирование приостановлено.';
+   }
+  }catch(e){feedback=e.message}
+  finally{
+   pass.value='';repeat.value='';
+   try{
+    state=await api('/backup/summary');
+    if(!Number.isInteger(state.count))throw Error('Обнови Еву, чтобы посмотреть состав копий.');
+    chatBackupUnlocked=!!state.unlocked;
+   }catch(e){state=null;feedback=feedback||e.message}
+   working=false;controls();status.textContent=feedback||state?.lastError||'';
+  }
+ }
+ dialog.querySelector('header button').onclick=()=>dialog.close();
+ form.onsubmit=e=>{e.preventDefault();run('save')};
+ recover.onclick=()=>run('recover');lock.onclick=()=>run('lock');
+ dialog.addEventListener('close',()=>{pass.value='';repeat.value='';dialog.remove();if(chatBackupDialog===dialog)chatBackupDialog=null});
+ document.body.append(dialog);run('load');dialog.showModal();
+}
 $('chat-backup-open').onclick=openChatBackup;
-api('/backup/status').then(s=>{chatBackupUnlocked=!!s.unlocked;if(chatBackupUnlocked)scheduleLocalBackup();else if(s.configured)$('chat-backup-open').querySelector('span').textContent='Резерв чатов заблокирован'}).catch(()=>{});
+api('/backup/status').then(s=>{chatBackupUnlocked=!!s.unlocked;if(chatBackupUnlocked)scheduleLocalBackup();else if(s.configured)$('chat-backup-open').querySelector('span').textContent='Разблокировать резерв'}).catch(()=>{});
 
-setInterval(()=>{if(!chatBackupUnlocked)return;api('/backup/status').then(s=>{if(!s.unlocked||s.lastError){chatBackupUnlocked=false;const b=$('chat-backup-open');b.querySelector('span').textContent='Ошибка резервной копии чатов';b.title=s.lastError||'Резервирование заблокировано'}}).catch(()=>{})},60000);
+setInterval(()=>{if(document.hidden||!chatBackupUnlocked)return;api('/backup/status').then(s=>{if(!s.unlocked||s.lastError){chatBackupUnlocked=false;const b=$('chat-backup-open');b.querySelector('span').textContent='Ошибка резервной копии чатов';b.title=s.lastError||'Резервирование заблокировано'}}).catch(()=>{})},60000);
 
 // Keep only the latest observed turn per chat, in this window.
 const workProgress = new Map();
@@ -1637,10 +2411,11 @@ function workTurn(threadId, turnId, start = false) {
   if (workProgress.size > 30) workProgress.delete(workProgress.keys().next().value);
   return next;
 }
-function rememberWorkModel(threadId, turnId, model) {
-  const current = workTurn(threadId, turnId);
-  if (!current || !model) return;
-  current.requestedModel = model;
+function rememberWorkModel(threadId, turnId, route) {
+  const current = workTurn(threadId, turnId, true);
+  if (!current) return;
+  current.requestedModel = route.options.model;
+  current.route = routeLabel(route);
   renderWorkProgress();
 }
 function onWorkProgress(event) {
@@ -1678,9 +2453,9 @@ function renderWorkProgress() {
   status.textContent = busy || !$('approval').hidden || !current
     ? $('work-indicator').textContent : labels[current.status] || $('work-indicator').textContent;
   const model = $('work-progress-model');
-  const modelName = current?.reroutedModel || current?.requestedModel;
-  model.hidden = !modelName;
-  model.textContent = modelName ? (current.reroutedModel ? 'Codex переключил модель на ' : 'Приложение запросило модель ') + modelName : '';
+  model.hidden = !current?.route && !current?.reroutedModel;
+  model.textContent = [current?.route && 'Ева запросила ' + current.route,
+    current?.reroutedModel && 'Codex переключил модель на ' + current.reroutedModel].filter(Boolean).join('\n');
   const plan = $('work-progress-plan'), actions = $('work-progress-actions');
   const steps = current?.steps || [];
   plan.hidden = !steps.length;
@@ -1757,20 +2532,32 @@ es.addEventListener('message',event=>{
 
 let townOpening=false,roomChatRequest=null;
 window.evaOpenRoomChat=indicator=>{
- roomChatRequest={indicator};
+ roomChatRequest={indicator,attempts:0};
  followTownChat();
 };
 async function followTownChat(){
- if(document.hidden||townOpening||!roomChatRequest||!canLeaveChat(true))return;
+ if(document.hidden||townOpening||!roomChatRequest||!canLeaveChat())return;
  townOpening=true;
- const request=roomChatRequest;
+ const request=roomChatRequest,seq=threadSwitchSequence;
+ const post=o=>api('/town',{method:'POST',body:JSON.stringify(o)});
  try{
-  const post=o=>api('/town',{method:'POST',body:JSON.stringify(o)});
-  if(!request.prepared){await post({op:'open',indicator:request.indicator});request.prepared=true;}
-  const {id}=await post({op:'destination'});
-  if(id){await openThread(id);if(thread===id){if(roomChatRequest===request)roomChatRequest=null;await post({op:'opened',id});}}
- }
- catch{}finally{townOpening=false}
+  const target=await post({op:'open',indicator:request.indicator});
+  // Older running servers return the destination separately.
+  const id=target.id||(await post({op:'destination'})).id;
+  if(roomChatRequest!==request)return;
+  // Consume the navigation once, even if the chat disappeared or the user switched.
+  roomChatRequest=null;
+  if(!id||seq!==threadSwitchSequence||!canLeaveChat())return;
+  await openThread(id);
+  if(thread===id)await post({op:'opened',id});
+ }catch(error){
+  if(roomChatRequest!==request)return;
+  if(seq!==threadSwitchSequence){roomChatRequest=null;return}
+  if(++request.attempts>=3){
+   roomChatRequest=null;
+   $('thread-status').textContent='Не удалось открыть чат комнаты: '+error.message;
+  }
+ }finally{townOpening=false}
 }
 window.addEventListener('focus',followTownChat);document.addEventListener('visibilitychange',followTownChat);
 setInterval(()=>{if(!document.hidden)followTownChat()},2200);
@@ -1794,22 +2581,47 @@ setInterval(()=>{if(!document.hidden)followTownChat()},2200);
  const dismiss=button('Закрыть',close);dismiss.setAttribute('aria-label','Закрыть материалы');dismiss.innerHTML=uiIcon('close');bar.append(title,dismiss);panel.append(bar,list);document.body.append(panel);
  let owner=null,previewThread=null;
  function draft(text,files=[]){
-  if(threadSwitching||savingDraft||attachments.length+pendingUploads.size+files.length>20){
+  const unique=new Map(files.map(file=>[file.path,file]));
+  for(const file of attachments)unique.delete(file.path);
+  if(threadSwitching||savingDraft||attachments.length+pendingUploads.size+unique.size>20){
    message('Дождись открытия чата или освободи место для вложений.');return false;
   }
   const input=$('input');
   if(text)input.value+=(input.value?'\n':'')+text;
-  attachments.push(...files.filter(f=>!attachments.some(old=>old.path===f.path)));renderAttachmentChips();input.dispatchEvent(new Event('input'));
+  attachments.push(...unique.values());renderAttachmentChips();input.dispatchEvent(new Event('input'));
   close();input.focus();return true;
  }
- function incoming(){return JSON.parse(window.EvaApp?.incomingMaterials?.()||'[]');}
- function show(){
-  owner=thread;panel.hidden=false;document.body.classList.add('materials-visible');list.replaceChildren();
-  for(const entry of incoming()){
+ function incoming(){
+  const raw=JSON.parse(window.EvaApp?.incomingMaterials?.()||'[]');
+  if(!Array.isArray(raw))throw Error('Не удалось прочитать список файлов');
+  return raw.filter(entry=>typeof entry?.id==='string'&&entry.id&&typeof entry.text==='string'&&Array.isArray(entry.files)&&
+   entry.files.every(f=>typeof f?.name==='string'&&typeof f.path==='string'&&f.path.startsWith('/sdcard/Documents/Codex/')));
+ }
+ let lastInbox='',browsingDetail=false;
+ function readInbox(){
+  try{return incoming()}
+  catch{materialLabel.textContent='Материалы · ошибка';return null}
+ }
+ function countInbox(entries){
+  materialLabel.textContent=entries.length?'Материалы · '+entries.length:'Материалы';
+  return entries.map(e=>e.id).sort().join(',');
+ }
+ function show(){renderInbox(readInbox())}
+ function renderInbox(entries){
+  owner=thread;panel.hidden=false;browsingDetail=false;document.body.classList.add('materials-visible');list.replaceChildren();
+  if(entries===null){
+   list.append('Не удалось загрузить входящие материалы. ',button('Повторить',show));entries=[];
+  }else lastInbox=countInbox(entries);
+  for(const entry of entries){
    const row=document.createElement('article'),label=document.createElement('p');
    label.textContent=[entry.text,...entry.files.map(f=>f.name)].filter(Boolean).join(' · ');
-   row.append(label,button('В сообщение',()=>{if(draft(entry.text,entry.files))window.EvaApp.dismissMaterial(entry.id);}),
-    button('Убрать',()=>{window.EvaApp.dismissMaterial(entry.id);show();}));list.append(row);
+   function removeEntry(){
+    window.EvaApp.dismissMaterial(entry.id);
+    const rest=entries.filter(item=>item.id!==entry.id);
+    if(panel.hidden)lastInbox=countInbox(rest);else renderInbox(rest);
+   }
+   row.append(label,button('В сообщение',()=>{if(draft(entry.text,entry.files))removeEntry()}),
+    button('Убрать',removeEntry));list.append(row);
   }
   if(document.body.classList.contains('eva-pet-compose')&&window.EvaApp?.captureForDiscussion)
    list.append(button('Обсудить экран под Евой',()=>window.EvaApp.captureForDiscussion()));
@@ -1846,7 +2658,7 @@ setInterval(()=>{if(!document.hidden)followTownChat()},2200);
    }
   }
   if(pictures.length>=2)list.prepend(button('Сравнить фото',()=>{
-   list.replaceChildren(button('К материалам',show));
+   browsingDetail=true;list.replaceChildren(button('К материалам',show));
    const image=document.createElement('img'),which=document.createElement('p');
    image.className='material-mark-image';
    function selectPhoto(pic){image.src=pic.src;image.alt=pic.name;which.textContent=pic.name;}
@@ -1863,7 +2675,7 @@ setInterval(()=>{if(!document.hidden)followTownChat()},2200);
   if(!list.childElementCount)list.textContent='В этом разговоре пока нет материалов.';
  }
  function selectPoint(img,path,name){
-  list.replaceChildren();const info=document.createElement('p');
+  browsingDetail=true;list.replaceChildren();const info=document.createElement('p');
   info.textContent='Коснись места или протяни от угла до угла нужной области';
   const picture=img.cloneNode();picture.className='material-mark-image';
   picture.style.touchAction='none';
@@ -1887,6 +2699,7 @@ setInterval(()=>{if(!document.hidden)followTownChat()},2200);
    button('Сделать два варианта',()=>draft('Сделай два самостоятельных интерактивных варианта по этому изображению. Верни каждый в отдельном блоке html, без внешних ресурсов. Моя правка: ',[{path,name,image:true}])));
  }
  window.evaDiscussScreen=path=>{
+  if(panel.hidden||owner!==thread||!document.body.classList.contains('eva-pet-compose'))return;
   show();const img=document.createElement('img');
   img.src='/chat-image?token='+encodeURIComponent(token)+'&path='+encodeURIComponent(path);
   selectPoint(img,path,'Снимок экрана');
@@ -1904,11 +2717,13 @@ setInterval(()=>{if(!document.hidden)followTownChat()},2200);
   if(previewThread===thread)draft('В показанной паре прототипов выбираю вариант '+(index===0?'А':'Б')+'. ');
  };
  window.evaShowMaterials=show;
- let lastInbox='';
  window.evaRefreshMaterials=()=>{
-  const n=incoming().length;materialLabel.textContent=n?'Материалы · '+n:'Материалы';
-  if(n&&panel.hidden&&lastInbox!==incoming().map(e=>e.id).sort().join(','))show();
-  lastInbox=incoming().map(e=>e.id).sort().join(',');
+  const entries=readInbox();
+  if(!entries)return;
+  const signature=countInbox(entries);
+  if(signature===lastInbox)return;
+  lastInbox=signature;
+  if((!panel.hidden&&!browsingDetail)||(panel.hidden&&entries.length&&!document.querySelector('dialog[open]')))renderInbox(entries);
  };
  new MutationObserver(()=>{if(!panel.hidden&&owner!==thread)close();}).observe($('messages'),{childList:true});
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!panel.hidden){e.preventDefault();close();}});
@@ -1921,9 +2736,13 @@ setInterval(()=>{if(!document.hidden)followTownChat()},2200);
  window.evaRefreshMaterials();
 })();
 window.evaChatBack=()=>{
+ if(window.evaPetGameBack?.())return true;
  if(window.evaBackToTray?.())return true;
- const dialog=document.querySelector('dialog[open]');
+ const dialog=document.activeElement?.closest?.('dialog[open]')||Array.from(document.querySelectorAll('dialog[open]')).pop();
+ if(dialog?.id==='appearance-settings'){$('appearance-close').click();return true}
  if(dialog?.open){dialog.close();return true}
+ const account=document.querySelector('.eva-account:not([hidden]) .tasks-head button');
+ if(account){account.click();return true}
  if(window.evaCloseMaterials?.())return true;
  if(avatarPreviewActive){closeAvatarPreview();return true}
  for(const id of ['models','voice-settings','notes','tasks']){
@@ -1934,6 +2753,45 @@ window.evaChatBack=()=>{
  if(window.evaCloseChatTools?.())return true;
  return false;
 };
+
+// Remember where each non-native sheet opened. Native dialogs already contain focus.
+(()=>{
+ const sheets=[$('voice-settings'),$('models-panel'),$('notes-panel'),$('tasks-panel'),sidebar];
+ const previous=new WeakMap();
+ function top(){
+  if(document.querySelector('dialog[open],.eva-account:not([hidden]),#material-panel:not([hidden]),#avatar-preview:not([hidden])'))return;
+  return sheets.find(el=>!el.hidden);
+ }
+ for(const sheet of sheets){
+  const title=sheet.querySelector('h2');
+  sheet.setAttribute('role','dialog');sheet.setAttribute('aria-modal','true');
+  if(title){title.id=title.id||sheet.id+'-title';sheet.setAttribute('aria-labelledby',title.id)}
+  new MutationObserver(()=>{
+   if(!sheet.hidden){
+    const active=document.activeElement;
+    if(!sheet.contains(active))previous.set(sheet,active);
+    if(sheet===top()&&!sheet.contains(active))sheet.querySelector('button[aria-label^="Закрыть"]')?.focus({preventScroll:true});
+   }else{
+    const previousControl=previous.get(sheet);previous.delete(sheet);
+    if(document.querySelector('dialog[open]'))return;
+    if(previousControl?.getClientRects().length&&(!top()||top().contains(previousControl))){
+     previousControl.focus({preventScroll:true});
+    }else if(!top()&&document.activeElement===document.body)$('header-toggle')?.focus({preventScroll:true});
+   }
+  }).observe(sheet,{attributes:true,attributeFilter:['hidden']});
+ }
+ document.addEventListener('keydown',event=>{
+  if(event.defaultPrevented||event.key!=='Tab')return;
+  const sheet=top();if(!sheet)return;
+  const focusable=[...sheet.querySelectorAll('button,input,textarea,select,summary,a[href],[tabindex]')]
+    .filter(el=>el.tabIndex>=0&&!el.disabled&&!el.closest('[inert]')&&el.getClientRects().length);
+  if(!focusable.length)return;
+  const i=focusable.indexOf(document.activeElement);
+  if(i<0||(event.shiftKey?i===0:i===focusable.length-1)){
+   event.preventDefault();focusable[event.shiftKey?focusable.length-1:0].focus();
+  }
+ });
+})();
 
 // The chat, the launcher and Android shortcuts all enter through the same safe, named panels.
 // No native destination can synthesize a message, arm the microphone or submit a form.
@@ -2053,14 +2911,15 @@ window.evaChatBack=()=>{
    window.EvaApp.shareAnswer(text);return;
   }
   if(kind==='note'){
-   if(!$('note-form').hidden){flash('Есть незаконченная заметка. Сначала сохрани её или отмени.');$('notes-open').click();return;}
-   $('notes-open').click();$('notes-new').click();$('note-text').value=text;
+   if(text.length>$('note-text').maxLength){flash('В заметке можно сохранить до 50 000 символов. Выбери фрагмент покороче.');return;}
+   if(noteSaving||!$('note-form').hidden){flash('Есть незаконченная заметка. Сначала сохрани её или отмени.');$('notes-open').click();return;}
+   $('notes-open').click();$('notes-new').click();$('note-text').value=text;keepNoteDraft();
    $('note-form').scrollIntoView({block:'nearest'});
   }else if(kind==='task'){
    const title=$('task-title');
-   if(title.value.trim()||$('task-due').value){flash('В поле уже есть задача. Сначала заверши её или очисти поле.');$('tasks-open').click();return;}
+   if(taskSaving||taskEditing||title.value.trim()||$('task-due').value){flash('В поле уже есть задача. Сначала заверши её или очисти поле.');$('tasks-open').click();return;}
    if(text.length>title.maxLength){flash('Для задачи нужно до '+title.maxLength+' символов. В заметку поместится весь ответ.');return;}
-   title.value=text.replace(/\s*\n\s*/g,' ');$('tasks-open').click();
+   title.value=text.replace(/\s*\n\s*/g,' ');keepTaskDraft();$('tasks-open').click();
   }else if(kind==='quote'){
    const draft=$('input'),before=draft.value;
    draft.value=before+(before?'\n\n':'')+text.split('\n').map(line=>'> '+line).join('\n')+'\n\n';

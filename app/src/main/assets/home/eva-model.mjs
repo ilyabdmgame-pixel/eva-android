@@ -35,7 +35,7 @@ function build(){
  }
  // A loft follows a fitted set of cross sections. Cylindrical textures wrap
  // continuously; the tangent across adjacent rings supplies a smooth normal.
- function loft({bone,rows,tint,segments=14,range=[0,TAU],texture,style=0}){
+ function loft({bone,rows,tint,segments=14,range=[0,TAU],texture,style=0,relaxed}){
    const points=rows.map((row,j)=>Array.from({length:segments+1},(_,i)=>{
      const [z,w,d,y=0,x=0]=row,n=i/segments;
      const span=typeof range==='function'?range(row,j):range;
@@ -49,7 +49,7 @@ function build(){
      const joint=rows[j][5];
      const tintHere=typeof tint==='function'?tint(j,n):tint;
      const uv=texture?texture(n,1-j/(rows.length-1)):white;
-     return vertex(bone,p,norm,tintHere,uv,{style,...(joint&&{next:joint[0],
+     return vertex(bone,p,norm,tintHere,uv,{style,second:relaxed?relaxed(p):p,...(joint&&{next:joint[0],
        second:[p[0],p[1],p[2]+joint[1]],weight:joint[2]})});
    })));
  }
@@ -264,8 +264,25 @@ function build(){
    piping(lower,[[s*.055,.015,.066],[s*.054,.011,.095],[s*.052,.011,.142],
      [s*.047,.011,b-.061]],.0022,seamThread,4);
    loft({bone:hand,segments:12,tint:skin,rows:[
-     [-.025,.024,.022],[0,.029,.022],[.024,.032,.021,.002],[.051,.025,.015,.002],[.065,.010,.010,.001],[.067,.003,.005]]});
-   sphere(hand,[-s*.025,.009,.027],[.012,.014,.029],skin,0,8);
+     [-.025,.024,.022],[0,.029,.022],[.024,.034,.021,.002],[.052,.035,.015,.002],[.062,.026,.008,.001]]});
+   // Each finger has an extended and a relaxed shape in the hand's local
+   // coordinates. The curl rotates around the knuckles instead of stretching
+   // a flat mitten, and doesn't add joints to imported character rigs.
+   const style=s>0?-1:-2;
+   for(let finger=0;finger<4;finger++){
+     const x=s*(finger-1.5)*.0168,tip=[.111,.118,.111,.099][finger];
+     const relaxed=([px,py,pz])=>{
+       const a=Math.max(0,pz-.05)*27;
+       return [x+(px-x)*.74,py+.022*(1-cos(a)),.05+.025*sin(a)];
+     };
+     loft({bone:hand,segments:6,tint:skin,style,relaxed,rows:[
+       [.048,.0097,.013,.001,x],[.068,.009,.010,.001,x*1.11],
+       [tip-.012,.0078,.0085,.002,x*1.45],[tip-.003,.006,.006,.002,x*1.54],
+       [tip,.001,.001,.002,x*1.56]]});
+   }
+   loft({bone:hand,segments:7,tint:skin,style,relaxed:([x,y,z])=>[x*.64,y+.011,z*.92],rows:[
+     [.011,.012,.014,.007,-s*.021],[.033,.013,.016,.009,-s*.034],
+     [.056,.011,.011,.011,-s*.054],[.070,.008,.009,.01,-s*.061],[.075,.001,.001,.009,-s*.061]]});
    loft({bone:thigh,segments:16,tint:denim,texture:surface.denim,rows:[
      [-.066,.073,.091],[0,.079,.092],[.083,.080,.095],[.174,.072,.081],[.286,.062,.066],
      [c-.043,.051,.054],[c,.052,.053,0,0,[shin,-c,.50]]]});

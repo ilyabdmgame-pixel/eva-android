@@ -26,7 +26,10 @@ export function createEvaSkin(gl){
    gl.uniform1i(uniforms.rigged,1);
    gl.uniformMatrix4fv(uniforms['rigMatrix[0]'],false,pose.matrices);
    gl.uniform2f(uniforms.rigInfo,id,pose.bedFloor);
+   gl.uniform2fv(uniforms.palms,pose.palms);
    gl.uniform2f(uniforms.portrait,current.custom?-1:pose.face*.25,current.custom?0:pose.blink);
+   const mouth=current.custom?null:pose.mouth;
+   gl.uniform2f(uniforms.mouth,mouth?.[0]??0,mouth?.[1]??0);
    gl.bindVertexArray(gpu.vao);
    gl.drawElements(gl.TRIANGLES,gpu.count,gl.UNSIGNED_SHORT,0);
    gl.uniform1i(uniforms.rigged,0);

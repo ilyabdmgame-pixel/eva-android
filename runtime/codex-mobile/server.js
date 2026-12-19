@@ -11,26 +11,6 @@ const token=crypto.randomBytes(24).toString('hex'), clients=new Set(), phoneClie
 const proc=spawn('codex',['app-server','--listen','stdio://','-c','developer_instructions='+JSON.stringify(codexInstructions)],{cwd:runtimeHome,stdio:['pipe','pipe','pipe']});
 proc.stderr.on('data',x=>process.stderr.write(x));
 function ensureWorkDirectory(){const dir=path.join(runtimeHome,'eva-work'),target=path.join(dir,'AGENTS.md'),defaults=path.join(__dirname,'work-instructions.md');fs.mkdirSync(dir,{recursive:true,mode:0o700});if(!fs.existsSync(target)&&fs.existsSync(defaults)){try{fs.copyFileSync(defaults,target,fs.constants.COPYFILE_EXCL)}catch(e){if(e.code!=='EEXIST')throw e}}return dir}
-let openingWorkThread;
-function openWorkThread(){
- return openingWorkThread??=(async()=>{
-  const cwd=ensureWorkDirectory();
-  const file=path.join(__dirname,'work-thread.json');
-  try{
-   const {id}=JSON.parse(fs.readFileSync(file,'utf8'));
-   const {thread}=await rpc('thread/read',{threadId:id});
-   if(thread?.cwd!==cwd)throw Error('Сохранённый рабочий чат относится к другой папке');
-   return id;
-  }catch(error){
-   if(error.code!=='ENOENT'&&!/thread not loaded|thread not found|no rollout found/i.test(error.message))throw error;
-  }
-  const {thread}=await rpc('thread/start',{cwd});
-  const temporary=file+'.tmp';
-  fs.writeFileSync(temporary,JSON.stringify({id:thread.id}),{mode:0o600});
-  fs.renameSync(temporary,file);
-  return thread.id;
- })().finally(()=>{openingWorkThread=null;});
-}
 function send(x){if(proc.stdin.writable)proc.stdin.write(JSON.stringify(x)+'\n')}
 function requestCodex(method,params){
  return new Promise((resolve,reject)=>{
@@ -48,6 +28,8 @@ function rejectPending(){
 }
 
 const rpc=createPersonaRpc(requestCodex);
+const openWorkThread=require('./work-thread').createWorkOpener(rpc,__dirname,ensureWorkDirectory);
+const dot=require('./dot').createDot(requestCodex);
 const generateStream=require('./stream-dialogue').createStreamGenerator({listModels:params=>rpc('model/list',params)});
 const accountLimits=require('./rate-limits').createRateLimits(()=>rpc('account/rateLimits/read',{}));
 const petWork=require('./pet-work')(kind=>console.log('EVA_PET_WORK '+kind),'/sdcard/Documents/Codex',path.join(__dirname,'pet-work-results.json'));
@@ -73,15 +55,7 @@ const workshopRpc=createPersonaRpc(requestCodex,{personal:false});
 const openWorkshopThread = require('./workshop-thread').createWorkshopOpener(workshopRpc,workshopDir);
 const workshop=require('../eva-workshop/service').create(workshopRpc);
 const allowed=new Set(['thread/list','thread/start','thread/resume','thread/read','thread/delete','turn/start','turn/steer','turn/interrupt','model/list']);
-// Mobile history uses messages and turn state. Tool transcripts can dwarf the conversation.
-function mobileThreadView(result){
- const thread=result?.thread;
- if(!thread||!Array.isArray(thread.turns))return result;
- return {thread:{id:thread.id,turns:thread.turns.map(turn=>({
-  id:turn.id,status:turn.status,items:(turn.items||[]).filter(item=>
-   item.type==='userMessage'||item.type==='agentMessage')
- }))}};
-}
+const {mobileThreadView}=require('./mobile-history');
 function json(res,status,obj){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(obj))}
 function read(req,max){return new Promise((resolve,reject)=>{let n=0,parts=[];req.on('data',c=>{n+=c.length;if(n>max){reject(Error('Файл слишком большой'));req.destroy()}else parts.push(c)});req.on('end',()=>resolve(Buffer.concat(parts)));req.on('error',reject)})}
 function serveFile(res,file,headers){
@@ -147,7 +121,7 @@ const avatarAssets=new Set([
   'cel-surprised', 'cel-sly', 'cel-thinking', 'cel-skeptical', 'cel-shy', 'cel-pout', 'cel-confident',
   'cel-sad', 'cel-excited', 'cel-wink', 'cel-annoyed', 'cel-tired', 'cel-relieved', 'cel-confused', 'cel-wave'
 ]);
-const server=http.createServer(async(req,res)=>{try{const u=new URL(req.url,'http://127.0.0.1'); const host=req.headers.host;if(host!==`127.0.0.1:${server.address()?.port}`)return json(res,403,{error:'Неверный адрес'});if(req.method==='GET'&&u.pathname==='/'){return serveFile(res,path.join(__dirname,'index.html'),{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' blob:; img-src 'self' data: blob:",'X-Frame-Options':'DENY'})}if(req.method==='GET'&&['/app.js','/style.css','/sw.js','/native-voice.js','/question-options.js','/avatar-activity.js','/portrait.js','/ui-icons.js','/account.js','/appearance-ui.js','/appearance.css','/character-models.js','/character-format.js','/webview-compat.js','/character-bake.js','/character-art.js','/character-chat.js'].includes(u.pathname)){return serveFile(res,path.join(__dirname,u.pathname),{'Content-Type':u.pathname.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8','Cache-Control':'no-store'})}
+const server=http.createServer(async(req,res)=>{try{const u=new URL(req.url,'http://127.0.0.1'); const host=req.headers.host;if(host!==`127.0.0.1:${server.address()?.port}`)return json(res,403,{error:'Неверный адрес'});if(req.method==='GET'&&u.pathname==='/'){return serveFile(res,path.join(__dirname,'index.html'),{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' blob:; img-src 'self' data: blob:",'X-Frame-Options':'DENY'})}if(req.method==='GET'&&['/app.js','/turn-router.js','/style.css','/dot-chat.js','/dot-chat.css','/sw.js','/native-voice.js','/question-options.js','/avatar-activity.js','/portrait.js','/ui-icons.js','/account.js','/appearance-ui.js','/appearance.css','/character-models.js','/character-format.js','/webview-compat.js','/character-bake.js','/character-art.js','/character-chat.js'].includes(u.pathname)){return serveFile(res,path.join(__dirname,u.pathname),{'Content-Type':u.pathname.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8','Cache-Control':'no-store'})}
 if(req.method==='GET'&&(u.pathname.startsWith('/model-vendor/')||u.pathname.startsWith('/model-rig/'))){
  const [,folder,file,...rest]=u.pathname.split('/');
  const rig=folder==='model-rig';
@@ -165,14 +139,37 @@ if(req.method==='GET'&&u.pathname.startsWith('/avatar/')){
 }
 
 if((req.headers['x-codex-token']||u.searchParams.get('token'))!==token)return json(res,403,{error:'Нет доступа'});if(req.headers.origin&&req.headers.origin!==`http://${host}`)return json(res,403,{error:'Неверный источник'});
+if(u.pathname==='/dot'){
+ if(req.method!=='POST' || req.headers['x-codex-token']!==token || u.search ||
+    req.headers.origin!==`http://${host}` || req.headers['content-type']?.split(';')[0]!=='application/json')
+  return json(res,403,{error:'Нет доступа к Dot'});
+ if(!ready || !auth.authenticated) return json(res,401,{error:'Сначала войди в аккаунт ChatGPT в Еве.',code:'login'});
+ let input;
+ try{input=JSON.parse((await read(req,80*1024)).toString())}
+ catch{return json(res,400,{error:'Неверный запрос к Dot',code:'input'})}
+ const reply=await dot.handle(input);
+ return json(res,reply.status,reply.body);
+}
 if(u.pathname==='/character-models'||u.pathname.startsWith('/character-models/'))return await characterRoutes(req,res,u);
 if(u.pathname==='/appearance'||u.pathname.startsWith('/appearance/'))return await handleAppearance(req,res,u.pathname);
 if(req.method==='GET'&&u.pathname==='/chat-image'){const supplied=u.searchParams.get('path')||'';const roots=['/sdcard/Documents/Codex','/root/.codex/generated_images'].filter(p=>fs.existsSync(p)).map(p=>fs.realpathSync(p));let file;try{file=fs.realpathSync(require("./screenshot-path").resolveScreenshot(supplied))}catch{return json(res,404,{error:'Изображение не найдено'})}if(!roots.some(root=>file.startsWith(root+path.sep)))return json(res,403,{error:'Изображение вне доступных папок'});const ext=path.extname(file).toLowerCase(),types={'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.gif':'image/gif'};if(!Object.hasOwn(types,ext)||!fs.statSync(file).isFile())return json(res,400,{error:'Формат изображения не поддерживается'});return serveFile(res,file,{'Content-Type':types[ext],'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'})}
 if(req.method==='POST'&&u.pathname==='/chat-image/save'){const o=JSON.parse((await read(req,16384)).toString());try{return json(res,200,{name:require('./image-download').saveImage(o.path)})}catch(e){return json(res,400,{error:'Не удалось сохранить изображение: '+e.message})}}
 if(req.method==='GET'&&u.pathname==='/backup/status')return json(res,200,chatBackup.status());
+if(req.method==='GET'&&u.pathname==='/backup/summary')return json(res,200,await chatBackup.summary());
+if(req.method==='POST'&&u.pathname==='/backup/refresh'){
+ const state=chatBackup.status();
+ if(!state.unlocked)return json(res,409,{error:'Сначала разблокируй копии'});
+ if(state.busy)return json(res,409,{error:'Копирование уже идёт'});
+ await chatBackup.backupSessions();
+ return json(res,200,chatBackup.status());
+}
 if(req.method==='POST'&&u.pathname==='/backup/unlock'){const o=JSON.parse((await read(req,4096)).toString());await chatBackup.unlock(o.password);try{await chatBackup.backupSessions()}catch(e){return json(res,500,{error:'Пароль принят, но копирование не удалось: '+e.message})}return json(res,200,chatBackup.status())}
 if(req.method==='POST'&&u.pathname==='/backup/local'){const body=await read(req,8*1024*1024);await chatBackup.backupLocal(body.toString('utf8'));return json(res,200,chatBackup.status())}
-if(req.method==='POST'&&u.pathname==='/backup/recover')return json(res,200,await chatBackup.recoverAll());
+if(req.method==='POST'&&u.pathname==='/backup/recover'){
+ const body=(await read(req,1024*1024)).toString('utf8');
+ const input=body?JSON.parse(body):{};
+ return json(res,200,await chatBackup.recoverAll(input.copies));
+}
 if(req.method==='POST'&&u.pathname==='/backup/lock')return json(res,200,chatBackup.lock());
 if(req.method==='POST'&&u.pathname==='/workshop/open')return json(res,200,{id:await openWorkshopThread()});
 if(req.method==='POST'&&u.pathname==='/workshop/link'){const o=JSON.parse((await read(req,4096)).toString());if(typeof o.threadId!=='string'||!o.threadId)return json(res,400,{error:'Не указан чат'});const x=await rpc('thread/read',{threadId:o.threadId});if(x.thread?.cwd!==workshopDir)return json(res,400,{error:'Это не чат мастерской'});const file=path.join(workshopDir,'thread.json');try{const old=JSON.parse(fs.readFileSync(file,'utf8'));if(old.id!==o.threadId)return json(res,409,{error:'Уже привязан другой чат мастерской'})}catch(e){if(e.code!=='ENOENT')throw e;fs.writeFileSync(file,JSON.stringify({id:o.threadId})+'\n',{mode:0o600,flag:'wx'})}const settingsFile=path.join(workshopDir,'settings.json');let settings={};try{settings=JSON.parse(fs.readFileSync(settingsFile,'utf8'))}catch(e){if(e.code!=='ENOENT')throw e}if(settings.restorePending===true){settings.enabled=true;delete settings.restorePending;const tmp=settingsFile+'.tmp';fs.writeFileSync(tmp,JSON.stringify(settings)+'\n',{mode:0o600});fs.renameSync(tmp,settingsFile)}return json(res,200,{ok:true})}
@@ -185,7 +182,7 @@ if(req.method==='GET'&&u.pathname==='/events'){res.writeHead(200,{'Content-Type'
   request.resolve({error:'Окно Android закрылось до подтверждения. Результат команды неизвестен.'});
  }
 });return}
-if(req.method==='POST'&&u.pathname==='/phone/execute'){const o=JSON.parse((await read(req,4096)).toString());if(!['battery','contacts','call','torch','vibrate','volume','clipboard','cameras','open-app','photo','accessibility-settings','accessibility-status','screen','screenshot','click','open-url'].includes(o.action)||!Array.isArray(o.args)||o.args.some(x=>typeof x!=='string'||x.length>200))return json(res,400,{error:'Неверная команда телефона'});const receiver=Array.from(phoneClients).at(-1);if(!receiver)return json(res,503,{error:'Открой Еву на телефоне, чтобы Android принял команду.'});const id=crypto.randomBytes(16).toString('hex');const result=await new Promise(resolve=>{const timer=setTimeout(()=>{phoneRequests.delete(id);resolve({error:'Приложение Ева не ответило. Откройте его и проверьте разрешения.'})},60000);phoneRequests.set(id,{resolve,timer,receiver});receiver.write('data: '+JSON.stringify({type:'phone',id,action:o.action,args:o.args})+'\n\n')});if(['photo','screenshot'].includes(o.action)&&!result.error){const raw=result.result;if(typeof raw!=='string'||raw.length>4000000||!/^[A-Za-z0-9+/]*={0,2}$/.test(raw))return json(res,500,{error:'Некорректные данные снимка'});const data=Buffer.from(raw,'base64');if(data.length<100||data[0]!==255||data[1]!==216)return json(res,500,{error:'Снимок не получен'});const screenshot=o.action==='screenshot';const dir=screenshot?require('./screenshot-path').directory:'/sdcard/Documents/Codex';fs.mkdirSync(dir,{recursive:true});const file=path.join(dir,(screenshot?'Экран-':'Фото-')+Date.now()+'-'+crypto.randomBytes(4).toString('hex')+'.jpg');fs.writeFileSync(file,data,{flag:'wx'});return json(res,200,{result:file})}return json(res,result.error?503:200,result)}
+if(req.method==='POST'&&u.pathname==='/phone/execute'){const o=JSON.parse((await read(req,4096)).toString());if(!['battery','contacts','call','torch','vibrate','volume','clipboard','cameras','open-app','photo','accessibility-settings','accessibility-status','screen','screenshot','click','open-url'].includes(o.action)||!Array.isArray(o.args)||o.args.some(x=>typeof x!=='string'||x.length>200))return json(res,400,{error:'Неверная команда телефона'});const receiver=Array.from(phoneClients).at(-1);if(!receiver)return json(res,503,{error:'Открой Еву на телефоне, чтобы Android принял команду.'});const id=crypto.randomBytes(16).toString('hex');const expiresAt=Date.now()+60000;const result=await new Promise(resolve=>{const timer=setTimeout(()=>{phoneRequests.delete(id);resolve({error:'Приложение Ева не ответило. Откройте его и проверьте разрешения.'})},60000);phoneRequests.set(id,{resolve,timer,receiver});receiver.write('data: '+JSON.stringify({type:'phone',id,action:o.action,args:o.args,expiresAt})+'\n\n')});if(['photo','screenshot'].includes(o.action)&&!result.error){const raw=result.result;if(typeof raw!=='string'||raw.length>4000000||!/^[A-Za-z0-9+/]*={0,2}$/.test(raw))return json(res,500,{error:'Некорректные данные снимка'});const data=Buffer.from(raw,'base64');if(data.length<100||data[0]!==255||data[1]!==216)return json(res,500,{error:'Снимок не получен'});const screenshot=o.action==='screenshot';const dir=screenshot?require('./screenshot-path').directory:'/sdcard/Documents/Codex';fs.mkdirSync(dir,{recursive:true});const file=path.join(dir,(screenshot?'Экран-':'Фото-')+Date.now()+'-'+crypto.randomBytes(4).toString('hex')+'.jpg');fs.writeFileSync(file,data,{flag:'wx'});return json(res,200,{result:file})}return json(res,result.error?503:200,result)}
 if(req.method==='POST'&&u.pathname==='/phone/result'){const o=JSON.parse((await read(req,4500000)).toString());const pendingPhone=phoneRequests.get(o.id);if(!pendingPhone)return json(res,404,{error:'Запрос устарел'});phoneRequests.delete(o.id);clearTimeout(pendingPhone.timer);pendingPhone.resolve(o.error?{error:String(o.error)}:{result:o.result});return json(res,200,{ok:true})}
 if(req.method==='POST'&&u.pathname==='/commands/execute'){const o=JSON.parse((await read(req,24000)).toString());return json(res,200,await require('./commands').execute(o.text));}
 if(req.method==='GET'&&u.pathname==='/models/capabilities')return json(res,200,{freeModelOverride:true,roomIdentity:true});
@@ -218,6 +215,9 @@ if(req.method==='POST'&&u.pathname==='/stream-dialogue'){
 if(req.method==='GET'&&u.pathname==='/pet-work')return json(res,200,{cards:petWork.list()});
 if(req.method==='POST'&&u.pathname==='/pet-work/read'){const o=JSON.parse((await read(req,2048)).toString());petWork.read(o.thread,o.turn,o.request);return json(res,200,{ok:true})}
 if(req.method==='GET'&&u.pathname==='/status')return json(res,200,{ready,authenticated:auth.authenticated});
+// An explicit tap resolves the work thread in this WebView only. The CLI
+// uses /ui/open-thread to notify an already open client over the event stream.
+if(req.method==='POST'&&u.pathname==='/ui/work-thread')return json(res,200,{threadId:await openWorkThread()});
 if(req.method==='POST'&&u.pathname==='/ui/open-thread'){
  if(!clients.size)return json(res,503,{error:'Откройте интерфейс Евы'});
  const threadId=await openWorkThread();
@@ -230,6 +230,7 @@ if(req.method==='POST'&&u.pathname==='/notes/save'){const o=JSON.parse((await re
 if(req.method==='POST'&&u.pathname==='/notes/delete'){const o=JSON.parse((await read(req,8192)).toString());notes.remove(o.id);return json(res,200,{ok:true})}
 if(req.method==='GET'&&u.pathname==='/tasks')return json(res,200,{tasks:tasks.list()});
 if(req.method==='POST'&&u.pathname==='/tasks'){const o=JSON.parse((await read(req,16384)).toString());return json(res,200,{task:tasks.create(o)})}
+if(req.method==='POST'&&u.pathname==='/tasks/edit'){const o=JSON.parse((await read(req,16384)).toString());return json(res,200,{task:tasks.edit(o)})}
 if(req.method==='POST'&&u.pathname==='/tasks/update'){const o=JSON.parse((await read(req,16384)).toString());return json(res,200,{task:tasks.change(o.id,o.done)})}
 if(req.method==='POST'&&u.pathname==='/tasks/delete'){const o=JSON.parse((await read(req,16384)).toString());tasks.remove(o.id);return json(res,200,{ok:true})}
 if(req.method==='GET'&&u.pathname==='/voice-ack'){const name=u.searchParams.get('name');if(!['yes','here','listen'].includes(name))return json(res,400,{error:'Неизвестный отклик'});const file=path.join(__dirname,'voices','ack',name+'.wav');if(!fs.existsSync(file))return json(res,404,{error:'Отклик недоступен'});return serveFile(res,file,{'Content-Type':'audio/wav','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})}
@@ -249,7 +250,8 @@ if(req.method==='POST'&&u.pathname==='/rpc'){
  if(o.method==='turn/start')params.serviceTierForTurn='default';
  try{
   const result=await rpc(o.method,params);
-  return json(res,200,{result:o.chatView===true&&o.method==='thread/resume'?mobileThreadView(result):result});
+  if(o.method==='thread/delete')townChat.forgetThread(params.threadId);
+  return json(res,200,{result:o.chatView===true&&['thread/resume','thread/read'].includes(o.method)?mobileThreadView(result,o.method==='thread/read'?o.activeTurn:null):result});
  }catch(error){
   // Only an explicit rejection from Codex can safely enter the next-turn queue.
   if(steer&&error.rpcCode===-32600){

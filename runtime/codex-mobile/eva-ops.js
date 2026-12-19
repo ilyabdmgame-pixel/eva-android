@@ -7,12 +7,13 @@ const path=require('node:path');
 const {spawnSync}=require('node:child_process');
 
 const phoneTools={
+  telegram:['telegram.py','open search chat draft send read'],
   phone:['phone.js','battery cameras photo contacts call torch vibrate volume clipboard accessibility-status accessibility-settings screen screenshot click open-app open-url'],
   adb:['android-control.js','status connect screenshot screen ui tap-id tap swipe key text apps foreground home-role memory thermal services'],
   intent:['phone-actions.js','app url search maps settings timer dial'],
   music:['music-control.js','next previous play pause'],
   notes:['notes.js','list add update delete'],
-  tasks:['tasks.js','list add done undo delete']
+  tasks:['tasks.js','list add edit done undo delete']
 };
 const operations={
   ...Object.fromEntries(Object.entries(phoneTools).map(([name,[,actions]])=>[name,actions.split(' ')])),
@@ -21,7 +22,7 @@ const operations={
   project:['check','build','audit','compare','install-check','install']
 };
 const descriptions={
- phone:'Действия Android через приложение Ева',adb:'Отладка сопряжённого телефона',
+ telegram:'Чаты и сообщения Telegram',phone:'Действия Android через приложение Ева',adb:'Отладка сопряжённого телефона',
  intent:'Системные экраны и намерения Android',music:'Медиасессия Android',
  notes:'Личные заметки',tasks:'Задачи',server:'Рабочие серверы из локальных профилей',
  github:'Git и проверки сборки',project:'Проверка исходников, сборка и обновление'
@@ -46,7 +47,9 @@ function gitCommand(config,args){
 function buildPlan(config,group,action,params){
   if(!Object.hasOwn(operations,group)||!names(action,operations[group]))throw Error('Такой операции нет. Запусти eva-ops.js list.');
   if(Object.hasOwn(phoneTools,group)){
-    return command(process.execPath,[path.join(config.phoneRuntime||__dirname,phoneTools[group][0]),action,...params]);
+    const script=phoneTools[group][0];
+    const bin=script.endsWith('.py')?(config.python||'python3'):process.execPath;
+    return command(bin,[path.join(config.phoneRuntime||__dirname,script),action,...params]);
   }
   if(group==='server'){
     const profiles=config.servers||{};

@@ -234,7 +234,37 @@ export function drawBedding(renderer,bed,item,folded,recline=0,plumped=false,rig
  }
 }
 
-export function drawRoom(renderer,open,extra=0,walls={u:true,v:true},includeSash=true){
+export const garlandModes={warm:'Тёплый свет',lilac:'Сирень и мята',off:'Выключена'};
+export function garlandMode(value){
+ return Object.hasOwn(garlandModes,value)?value:'warm';
+}
+
+// Each span has its own sag. The one above the picture ledge stays clear
+// of the framed prints. All bulbs sit inside the non-walkable trim.
+export function drawGarland(renderer,extra,mode){
+ const e=roomEdge,x=-e+.118;
+ const wall=roomMesh(renderer,{id:251,...room,w:1,d:1});
+ const colors=mode==='lilac'?[[.91,.73,1],[.55,.97,.90],[.79,.74,1]]:
+   [[1,.85,.51],[1,.73,.41],[1,.92,.72]];
+ const wire=[.26,.17,.22],lit=mode!=='off';
+ for(const [a,b,sag,n] of [[-e+.23,-.83,.41,6],[-.83,1.08,.14,4],[1.08,e+extra-.25,.36,extra?8:6]]){
+   const point=t=>[x,a+(b-a)*t,2.77-sag*4*t*(1-t)];
+   for(let i=0;i<n;i++){
+     const [u,v,z]=point((i+.5)/n);
+     wall.rod(point(i/n),[u,v,z],.011,.011,wire,4);
+     wall.rod([u,v,z],point((i+1)/n),.011,.011,wire,4);
+     wall.vessel(u,v,[[z-.053,.023],[z,.017]],wire,5);
+     const tint=colors[i%colors.length];
+     wall.vessel(u,v,[[z-.137,.009],[z-.106,.047],[z-.068,.044],[z-.048,.019]],
+       lit?tint:f.linen,7,lit?'glow':'room-linen');
+     if(!lit)continue;
+     const dx=room.u-e+.065,dy=room.v+v,dz=z-.089,r=.203;
+     renderer.lightWash([[dx,dy-r,dz+r],[dx,dy+r,dz+r],[dx,dy+r,dz-r],[dx,dy-r,dz-r]],tint);
+   }
+ }
+}
+
+export function drawRoom(renderer,open,extra=0,walls={u:true,v:true},includeSash=true,garland='warm'){
  const e=roomEdge,end=e+extra,{left,right,bottom,top}=windowFrame;
  const plaster=[.965,.91,.79],wood=[.83,.69,.52],trim=[.631,.454,.339];
  const box=(id,u,v,z,w,d,h,tint,mat)=>renderer.box(id,{u:room.u+u,v:room.v+v,z},w,d,h,tint,mat==='oak'?(tint===trim?'room-walnut':'room-oak'):mat);
@@ -283,6 +313,7 @@ export function drawRoom(renderer,open,extra=0,walls={u:true,v:true},includeSash
    box(251,-e-.14,-e,.015,.252,span,.175,wood,'oak');
    box(251,-e-.14,-e,.185,.242,span,.027,trim,'oak');
    box(251,-e-.14,-e,2.9,.251,span,.086,wood,'oak');
+   drawGarland(renderer,extra,garland);
    // Narrow, wall-mounted picture ledge above the bed. All of its depth is outside the walking surface.
    box(251,-e+.057,-.76,1.78,.251,1.78,.044,wood,'oak');
    for(const v of [-.59,.78])box(251,-e+.070,v,1.68,.16,.043,.107,trim,'oak');

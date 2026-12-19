@@ -39,6 +39,7 @@ final class TownVoice {
    int stop=text.lastIndexOf(". ",end);if(stop<start+100)stop=text.lastIndexOf(' ',end);
    if(stop>start)end=stop+1;
   }
+  if(end>start+1&&end<text.length()&&Character.isHighSurrogate(text.charAt(end-1)))end--;
   final int next=end;
   worker.execute(()->{
    File wav=null;HttpURLConnection c=null;
@@ -61,7 +62,22 @@ final class TownVoice {
       float volume=(float)Math.max(0,Math.min(1,options.optDouble("volume",1)));
       p.setVolume(volume,volume);
       p.setDataSource(file.getAbsolutePath());
-      p.setOnPreparedListener(mp->{if(gen==generation){try{mp.setPlaybackParams(mp.getPlaybackParams().setSpeed((float)Math.max(.6,Math.min(1.8,options.optDouble("rate",1)))));}catch(RuntimeException ignored){}mp.start();}});
+      p.setOnPreparedListener(mp->{
+       if(gen!=generation)return;
+       float speed=1;
+       try{
+        float rate=(float)Math.max(.6,Math.min(1.8,options.optDouble("rate",1)));
+        mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(rate));speed=rate;
+       }catch(RuntimeException ignored){}
+       try{mp.start();}
+       catch(RuntimeException failure){stop();signal(reply,"voiceError",id);return;}
+       int duration=0;
+       try{duration=Math.round(mp.getDuration()/speed);}catch(RuntimeException ignored){}
+       try{
+        signal(reply,new JSONObject().put("op","voiceStart").put("id",id)
+          .put("from",start).put("to",next).put("duration",duration));
+       }catch(JSONException ignored){}
+      });
       p.setOnCompletionListener(mp->{if(gen==generation){mp.release();player=null;part(gen,options,reply,id,text,next);}});
       p.setOnErrorListener((mp,a,b)->{if(gen==generation){stop();signal(reply,"voiceError",id);}return true;});
       p.prepareAsync();
@@ -72,6 +88,9 @@ final class TownVoice {
   });
  }
  private void signal(Messenger reply,String op,String id){
-  try{Message m=Message.obtain();Bundle b=new Bundle();b.putString("json",new JSONObject().put("op",op).put("id",id).toString());m.setData(b);reply.send(m);}catch(Exception ignored){}
+  try{signal(reply,new JSONObject().put("op",op).put("id",id));}catch(JSONException ignored){}
+ }
+ private void signal(Messenger reply,JSONObject payload){
+  try{Message m=Message.obtain();Bundle b=new Bundle();b.putString("json",payload.toString());m.setData(b);reply.send(m);}catch(Exception ignored){}
  }
 }

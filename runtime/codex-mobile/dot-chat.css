@@ -1,0 +1,109 @@
+/* A separate, in-app conversation. Insets and IME metrics come from Eva's chat shell. */
+#sidebar #dot-open{
+ display:flex;align-items:center;width:100%;min-height:56px;gap:11px;margin:7px 0 0;
+ padding:9px 13px;border:1px solid #bca3ff36;border-radius:15px;
+ background:linear-gradient(112deg,#583d8059,#39355d82 74%,#332e4e);
+ color:#f4eeff;text-align:left;font:550 15px/1.26 system-ui;
+}
+#sidebar #dot-open strong{font-weight:620;min-width:0}
+#dot-open .dot-source{margin-left:auto;color:#d1bee9;font-size:12px}
+#dot-open .ui-icon{color:#d7c4f6;width:17px;height:17px}
+#dot-open .dot-star,#dot-chat .dot-star{
+ display:grid;place-items:center;position:relative;flex:none;width:32px;height:32px;
+ background:radial-gradient(circle at 34% 26%,#ede8ff,#ad96ff 35%,#7660ec 63%,#433184);
+ border-radius:50%;box-shadow:0 0 15px #ae8aff36,inset 0 0 0 1px #e6dbff61;
+}
+.dot-star:before{
+ content:"";position:absolute;width:26px;height:12px;border:1px solid #ffffff99;
+ border-radius:50%;transform:rotate(-32deg);
+}
+.dot-star:after{
+ content:"";position:absolute;top:7px;right:5px;width:5px;height:5px;
+ background:#fff;border-radius:50%;box-shadow:0 0 7px #fff;
+}
+#dot-chat{
+ position:fixed;inset:var(--visible-top,0px) auto auto var(--visible-left,0px);
+ width:var(--visible-width,100vw);height:var(--visible-height,100vh);
+ max-width:none;max-height:none;min-height:0;min-width:0;
+ margin:0;padding:0 max(var(--safe-right),8px) max(var(--safe-bottom),9px) max(var(--safe-left),8px);
+ border:0;border-radius:0;color:var(--ink,#f6f3ff);overflow:hidden;
+ background:radial-gradient(ellipse at 18% 0%,#37275380,transparent 58%),#121120;
+ font:400 16px/1.45 Roboto,system-ui,sans-serif;--icon-accent:currentColor;
+}
+#dot-chat[open]{display:flex;flex-direction:column;align-items:center}
+#dot-chat::backdrop{background:#121120}
+#dot-chat [hidden]{display:none!important}
+#dot-chat :focus-visible,#sidebar #dot-open:focus-visible{outline:2px solid #d5b9ff;outline-offset:-2px}
+#dot-chat button{
+ border:0;display:grid;place-items:center;flex:none;margin:0;padding:0;
+ background:none;color:#dacdee;border-radius:16px;min-width:44px;min-height:44px;
+}
+#dot-chat button:not(:disabled):active,#sidebar #dot-open:active{background:#baa5fa2e}
+#dot-chat button:disabled{opacity:.55}
+#dot-chat .ui-icon{height:22px;width:22px}
+#dot-chat .dot-top{
+ width:var(--rail);min-width:0;display:flex;align-items:center;flex:none;
+ padding:calc(max(var(--safe-top),var(--cap,0px)) + 7px) 0 10px;
+ border-bottom:1px solid var(--line);gap:3px;
+}
+#dot-back .ui-icon{transform:rotate(180deg)}
+#dot-chat .dot-heading{min-width:0;flex:1;margin:0 5px 0 8px;line-height:1.28}
+#dot-chat .dot-heading :is(strong,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#dot-title{font-size:17px;font-weight:650}
+#dot-subtitle{color:#c0b5d8;font-size:12px;margin-top:3px}
+#dot-info span{border:1.7px solid currentColor;width:18px;height:18px;border-radius:50%;font:600 13px/15px serif}
+#dot-info[aria-expanded=true]{background:#baa5fa29}
+#dot-chat #dot-about,#dot-chat #dot-feedback{
+ width:min(100%,760px);padding:10px 12px;color:#d6c9eb;border-radius:12px;margin:8px 0 0;
+ font-size:13px;line-height:1.4;background:#332950;overflow:auto;max-height:23%;
+}
+#dot-chat .dot-main{flex:1;position:relative;width:var(--rail);min-height:0}
+#dot-scroll{
+ width:100%;height:100%;overflow:auto;overscroll-behavior:contain;
+ padding:13px 10px 18px;overflow-anchor:none;scrollbar-width:thin;
+}
+#dot-chat #dot-older{
+ margin:1px auto 10px;color:#d1bcff;padding:0 15px;
+ border:1px solid #cfb3ff33;background:#c9b3ff0b;font-size:13px;
+}
+#dot-empty{font-size:15px;color:var(--muted);max-width:330px;margin:0 auto;padding:9vh 12px 8px;text-align:center}
+#dot-log{display:flex;flex-direction:column;gap:13px;min-width:0}
+#dot-chat .dot-day{align-self:center;color:#aba1c3;font-size:12px;font-weight:530;line-height:1.2;padding:6px}
+#dot-chat .dot-message{
+ max-width:91%;border-radius:18px 18px 18px 5px;align-self:flex-start;
+ padding:10px 14px 7px;background:#27233e;color:#f6f2ff;box-shadow:inset 0 0 0 1px #e5dcff0d;
+}
+#dot-chat .dot-text{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+#dot-chat .dot-message.dot-me{background:linear-gradient(126deg,#634999,#523e86);border-radius:18px 18px 5px;align-self:flex-end}
+#dot-chat .dot-message.dot-system{font-size:13px;text-align:center;align-self:center;color:var(--muted);background:none;box-shadow:none;padding:4px 8px}
+#dot-chat .dot-hint{margin:4px 0;color:#e4cff9;font-size:13px}
+#dot-chat .dot-time{display:block;color:#b9afcf;text-align:right;font-size:11px;margin-top:4px}
+#dot-chat .dot-me .dot-time{color:#d9cefc}
+#dot-chat .dot-system .dot-time{text-align:center}
+#dot-chat #dot-latest{position:absolute;bottom:10px;right:9px;background:#473763;box-shadow:0 4px 13px #09061275;border:1px solid #dac6ff35}
+#dot-chat #dot-feedback{flex:none;color:#ffd9c6;background:#3e2d3e;margin:3px 0 8px}
+#dot-chat #dot-form{
+ display:flex;align-items:flex-end;gap:6px;flex:none;position:static;
+ width:min(100%,780px);margin:0;padding:6px 6px 6px 13px;
+ background:#28253f;border:1px solid #d8c3ff40;border-radius:21px;box-shadow:0 4px 22px #09071e38;
+}
+#dot-chat #dot-form:focus-within{border-color:#b99af4}
+#dot-chat #dot-input{
+ display:block;flex:1;margin:0;border:0;padding:11px 1px;outline:none;
+ width:100%;min-width:0;min-height:44px;max-height:clamp(44px,20vh,146px);
+ background:transparent;resize:none;color:#f7f3ff;font:400 16px/22px Roboto,system-ui,sans-serif;
+}
+#dot-chat #dot-input::placeholder{color:#b9afce}
+#dot-chat #dot-send{background:#cfb7ff;color:#261c3a;border-radius:15px}
+#dot-chat #dot-send:disabled{background:#40385e;color:#bdb2db;opacity:1}
+#dot-chat #dot-send:not(:disabled):active{background:#dfcfff}
+body.keyboard-open #dot-chat #dot-input{max-height:clamp(44px,14vh,78px)}
+@media(max-height:450px){
+ #dot-chat .dot-top{padding-top:max(var(--safe-top),var(--cap,0px));padding-bottom:3px}
+ #dot-chat #dot-input{max-height:62px}
+ #dot-chat #dot-form{padding-top:3px;padding-bottom:3px}
+ #dot-chat #dot-about,#dot-chat #dot-feedback{padding:5px 9px;margin:3px 0;max-height:16%}
+}
+@media(min-width:660px){#dot-chat .dot-message{max-width:80%}}
+@keyframes dot-refresh{to{transform:rotate(1turn)}}
+@media (prefers-reduced-motion:no-preference){#dot-chat .dot-busy .ui-icon{animation:dot-refresh 1.15s linear infinite}}

@@ -26,7 +26,13 @@ final class PetStories {
             CAMERA_REVIEW, "Вот этот кадр оставим. Где я ещё стою."),
         ASH_ALIBI(SMOKE, "Ты пепельницу опять унёс?",
             DUST, "Заметаю следы своей взрослой жизни.",
-            LEAF, "Блин. Это лист. Я оправдана.");
+            LEAF, "Блин. Это лист. Я оправдана."),
+        NIGHT_SHIFT(TORCH_SIGNAL, "Мигни, если тоже не спишь.",
+            FIREFLY, "О, прилетел. Тебе в какую смену?",
+            BOW, "Сдала пост. За старшего — жук."),
+        SOAP_OPERA(DUST, "Так. Дальше по плану влажная уборка.",
+            BUBBLES, "Мыло есть. Вода в процессе.",
+            SNEEZE, "Апчхи! Всё, с водой разобрались.");
 
         final PetPlay.Act[] actions;
         final String[] lines;
@@ -78,6 +84,8 @@ final class PetStories {
             case CAMERA:return 1500;
             case LEAF:return 1020;
             case SMOKE:return 1000;
+            case FIREFLY:
+            case BUBBLES:return act().signatureMillis;
             default:return 640;
         }
     }

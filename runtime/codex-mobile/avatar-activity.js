@@ -38,7 +38,12 @@
   if(/(?:😵‍💫|^я запуталась[,.! ]|^я растерялась[,.! ])/i.test(clean))return 'confused';
   if(/(?:😠|😤|я возмущена)/i.test(clean))return 'pout';
   if(/(?:😮|😲|вот это да[!. ,]|неожиданно[!. ,])/i.test(clean))return 'surprised';
-  if(/(?:😄|😃|😁|ура[!. ,]|с праздником|поздравляю|рада, что|^отлично[!. ,]|^здорово[!. ,])/i.test(clean))return 'joy';
+  // «Температура» and «структура» are not cheers. A Russian letter is not a
+  // JS \w character, so use Unicode boundaries instead of \b.
+  if(/(?:😄|😃|😁|(?:^|[^\p{L}\p{N}_])ура+(?=[!.,…\s]|$)|с праздником|поздравляю|рада, что|^отлично[!. ,]|^здорово[!. ,])/iu.test(clean))return 'joy';
+  if(/^(?:👋|(?:привет(?:ик)?|здравствуй(?:те)?|хей|доброе утро|добрый (?:день|вечер)|здорова)(?=[!.,…\s]|$))/i.test(opening))return 'wave';
+  if(/^(?:согласна|именно так|вс[её] верно|так и есть|да[, ]+точно)(?=[!.,…]|$)/i.test(opening))return 'agree';
+  if(/^(?:спокойной ночи|сладких снов|до завтра|береги себя)(?=[!.,…\s]|$)/i.test(opening))return 'warm-soft';
   return null;
  };
  root.classifyAvatarItem=classify;

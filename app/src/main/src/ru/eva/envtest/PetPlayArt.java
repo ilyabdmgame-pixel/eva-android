@@ -21,6 +21,8 @@ final class PetPlayArt {
     private final Bitmap[] expressions=new Bitmap[PetMood.Face.values().length];
     private final RectF rectangle=new RectF();
     private final PetLimbArt limbs=new PetLimbArt();
+    private final Paint stroke=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final PetParticles particles=new PetParticles();
     final PetSeatedArt seated;
 
     PetPlayArt(AssetManager assets) throws IOException{
@@ -205,6 +207,16 @@ final class PetPlayArt {
 
     private void drawHeld(Canvas c,PetPlay.Act act,PetPlay.Pose pose){
         switch(act){
+            case BUBBLES:
+                c.rotate(pose.propAngle);
+                float x=PetParticles.LOOP_X,y=PetParticles.LOOP_Y;
+                outline(0xff482e49,7,1);
+                c.drawLine(-6,0,x-10,y,stroke);
+                c.drawCircle(x,y,10,stroke);
+                outline(0xffffb3ac,3.8f,1);
+                c.drawLine(-6,0,x-10,y,stroke);
+                c.drawCircle(x,y,10,stroke);
+                break;
             case BALL_SPIN:
                 c.translate(4,-24);
                 c.rotate(pose.propAngle);
@@ -267,6 +279,15 @@ final class PetPlayArt {
     private void effects(Canvas c,PetPlay.Act act,float strength,long time,float handX,float handY){
         if(strength<=.01f)return;
         switch(act){
+            case BUBBLES:
+                for(int i=0;i<PetParticles.BUBBLE_COUNT;i++){
+                    if(particles.bubble(time,i))bubble(c,strength);
+                }
+                break;
+            case FIREFLY:
+                particles.firefly(time,handX,handY);
+                firefly(c,strength);
+                break;
             case CAMERA:
                 float height=handY-16;
                 sprite(c,bloom,handX-47,height-47,handX+47,height+47,.47f*strength);
@@ -311,6 +332,64 @@ final class PetPlayArt {
     void plane(Canvas c,float radius){
         float height=radius*plane.getHeight()/plane.getWidth();
         sprite(c,plane,-radius,-height,radius,height,1);
+    }
+
+    void personalEffects(Canvas canvas,PetPlay.Act act,PetPlay.Pose pose,long time){
+        // A custom atlas has no wrist landmarks. Keep the particles beside the
+        // action cell without adding Eva's sleeves or a detached prop.
+        if(act==PetPlay.Act.BUBBLES||act==PetPlay.Act.FIREFLY)
+            effects(canvas,act,pose.accent,time,316,201);
+    }
+
+    private void outline(int color,float width,float alpha){
+        stroke.setStyle(width>0?Paint.Style.STROKE:Paint.Style.FILL);
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        stroke.setStrokeWidth(width);
+        stroke.setColor(color);
+        stroke.setAlpha(Math.round(255*alpha));
+    }
+
+    private void bubble(Canvas c,float strength){
+        float x=particles.x,y=particles.y,r=particles.radius,pop=particles.pop;
+        if(r<1)return;
+        if(pop>0){
+            outline(0xfffff5e7,3,strength*(1-pop));
+            for(int i=0;i<5;i++){
+                float dx=PetRig.cosine(i*72),dy=PetRig.sine(i*72);
+                c.drawLine(x+r*dx,y+r*dy,x+(r+5)*dx,y+(r+5)*dy,stroke);
+            }
+            return;
+        }
+        outline(0xff89dafa,0,.24f*strength);
+        c.drawCircle(x,y,r,stroke);
+        outline(0xff3b3b76,4,.72f*strength);
+        c.drawCircle(x,y,r,stroke);
+        outline(0xffb4f7ff,2.4f,strength);
+        c.drawCircle(x,y,r,stroke);
+        rectangle.set(x-r,y-r,x+r,y+r);
+        outline(0xffffa8d7,2.6f,strength);
+        c.drawArc(rectangle,12,116,false,stroke);
+        outline(0xffffffff,0,strength);
+        c.drawCircle(x-.41f*r,y-.45f*r,.2f*r,stroke);
+    }
+
+    private void firefly(Canvas c,float strength){
+        float x=particles.x,y=particles.y;
+        float glow=particles.glow*strength,span=18*particles.wing;
+        sprite(c,bloom,x-38,y-38,x+38,y+38,glow*.84f);
+        float wingTop=y-8-span*.5f;
+        outline(0xff544466,2.2f,strength);
+        c.drawOval(x-span,y-7-span*.5f,x,y-2,stroke);
+        c.drawOval(x,y-7-span*.5f,x+span,y-2,stroke);
+        outline(0xffc7fffc,0,strength*.9f);
+        c.drawOval(x-span,wingTop,x,y-2,stroke);
+        c.drawOval(x,wingTop,x+span,y-2,stroke);
+        outline(0xff41283c,0,strength);
+        c.drawOval(x-6,y-9,x+6,y+7,stroke);
+        outline(0xffffbf43,0,strength);
+        c.drawCircle(x,y+3,5.7f,stroke);
+        outline(0xffffffe3,0,glow);
+        c.drawCircle(x,y+3,4,stroke);
     }
 
     private void sprite(Canvas c,Bitmap bitmap,float left,float top,float right,float bottom,float alpha){

@@ -2,7 +2,7 @@
 const fs=require('fs'),path=require('path'),crypto=require('crypto'),zlib=require('zlib');
 const {pipeline}=require('stream/promises');
 const MAGIC=Buffer.from('EVACHAT1'), CHECK=Buffer.from('Eva encrypted chat backup verification v1');
-function createBackupManager({directory='/sdcard/Documents/Codex/Ева-резерв-чаты',sessionsDir='/root/.codex/sessions'}={}){
+function createBackupManager({directory='/sdcard/Documents/Codex/Ева-резерв-чаты',sessionsDir='/root/.codex/sessions',recoveryDir='/root/.codex/eva-chat-recovery'}={}){
  let key=null,busy=false,queued=false,lastError='',lastSuccess=null,timer=null,localQueue=Promise.resolve();
  const derive=(pass,salt)=>new Promise((resolve,reject)=>crypto.scrypt(pass,salt,32,(e,k)=>e?reject(e):resolve(k)));
  const atomic=(file,data)=>{const tmp=file+'.'+crypto.randomBytes(8).toString('hex')+'.tmp';try{fs.writeFileSync(tmp,data,{mode:0o600,flag:'wx'});fs.renameSync(tmp,file)}finally{try{fs.unlinkSync(tmp)}catch{}}};
@@ -46,8 +46,98 @@ function createBackupManager({directory='/sdcard/Documents/Codex/Ева-резе
  }
  function schedule(){if(!key)return;clearTimeout(timer);timer=setTimeout(()=>backupSessions().catch(e=>console.error('Резерв чатов:',e.message)),2000);timer.unref?.()}
  async function backupLocal(data){if(!key)throw Error('Сначала разблокируйте резервные копии');if(typeof data!=='string'||Buffer.byteLength(data)>8*1024*1024)throw Error('История внешних моделей слишком велика');JSON.parse(data);const work=localQueue.catch(()=>{}).then(async()=>{const {Readable}=require('stream');await encryptStream(Readable.from([Buffer.from(data)]),path.join(directory,'внешние-чаты.json.gz.gcm'));lastSuccess=new Date().toISOString();lastError=''});localQueue=work;return work}
- async function decryptFile(src,dest){if(!key)throw Error('Сначала разблокируйте резервные копии');const fd=fs.openSync(src,'r');let iv,tag,size;try{size=fs.fstatSync(fd).size;if(size<36)throw Error('Файл слишком мал');const head=Buffer.alloc(20);fs.readSync(fd,head,0,20,0);if(!head.subarray(0,8).equals(MAGIC))throw Error('Неверный формат');iv=head.subarray(8);tag=Buffer.alloc(16);fs.readSync(fd,tag,0,16,size-16)}finally{fs.closeSync(fd)}const current=Buffer.from(key),tmp=dest+'.'+crypto.randomBytes(8).toString('hex')+'.tmp';try{const d=crypto.createDecipheriv('aes-256-gcm',current,iv);d.setAuthTag(tag);await pipeline(fs.createReadStream(src,{start:20,end:size-17}),d,zlib.createGunzip(),fs.createWriteStream(tmp,{flags:'wx',mode:0o600}));fs.copyFileSync(tmp,dest,fs.constants.COPYFILE_EXCL);fs.unlinkSync(tmp)}finally{current.fill(0);try{fs.unlinkSync(tmp)}catch{}}}
- async function recoverAll(){if(!key)throw Error('Сначала разблокируйте резервные копии');const files=fs.readdirSync(directory).filter(n=>/\.gz(?:\.prev)?\.gcm$/.test(n));if(!files.length)throw Error('Зашифрованных копий пока нет');const dest=path.join('/root/.codex/eva-chat-recovery','restored-'+Date.now()+'-'+crypto.randomBytes(4).toString('hex'));fs.mkdirSync(dest,{recursive:true,mode:0o700});fs.chmodSync(dest,0o700);let count=0;for(const n of files){const previous=n.endsWith('.prev.gcm');let out=n.replace(/\.gz(?:\.prev)?\.gcm$/,'');if(previous)out+='.previous';await decryptFile(path.join(directory,n),path.join(dest,out));count++}return {count,path:dest}}
- return {unlock,lock,status,backupSessions,backupLocal,schedule,decryptFile,recoverAll};
+ // Never extract into the live session tree. All choices refer to a specific
+ // revision of an existing regular file, even if an automatic backup rotates it.
+ const revision=(name,stat)=>crypto.createHash('sha256')
+  .update([name,stat.dev,stat.ino,stat.size,stat.mtimeMs,stat.ctimeMs].join('\0')).digest('hex');
+ async function inventory(){
+  let files;
+  try{files=await fs.promises.readdir(directory,{withFileTypes:true})}
+  catch(error){if(error.code!=='ENOENT')throw error;return []}
+  const out=[];
+  for(const entry of files){
+   const name=entry.name;
+   if(!entry.isFile()||!/^.+\.gz(?:\.prev)?\.gcm$/.test(name))continue;
+   let stat;
+   try{stat=await fs.promises.lstat(path.join(directory,name))}
+   catch(error){if(error.code==='ENOENT')continue;throw error}
+   if(!stat.isFile())continue;
+   out.push({name,id:revision(name,stat),previous:name.endsWith('.prev.gcm'),bytes:stat.size,at:stat.mtimeMs});
+  }
+  return out.sort((a,b)=>b.at-a.at);
+ }
+ async function summary(){
+  const rows=await inventory(),previous=rows.filter(r=>r.previous).length;
+  return {...status(),count:rows.length-previous,previous,bytes:rows.reduce((n,r)=>n+r.bytes,0),
+   latest:rows.length?new Date(rows[0].at).toISOString():null,
+   ...(key?{copies:rows.map(({name,...entry})=>({...entry,
+    label:name==='внешние-чаты.json.gz.gcm'||name==='внешние-чаты.json.gz.prev.gcm'?'Внешние чаты':
+      'Чат · '+name.replace(/\.jsonl\.gz(?:\.prev)?\.gcm$/,'').slice(-8)}))}:{})};
+ }
+ async function decryptFile(src,dest,expected){
+  if(!key)throw Error('Сначала разблокируйте резервные копии');
+  const current=Buffer.from(key),tmp=dest+'.'+crypto.randomBytes(8).toString('hex')+'.tmp';
+  let input;
+  try{
+   input=await fs.promises.open(src,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+   const stat=await input.stat(),size=stat.size;
+   if(!stat.isFile()||(expected&&revision(path.basename(src),stat)!==expected))throw Error('Список копий изменился. Выбери копию заново.');
+   if(size<36)throw Error('Файл слишком мал');
+   const head=Buffer.alloc(20),tag=Buffer.alloc(16);
+   await input.read(head,0,20,0);await input.read(tag,0,16,size-16);
+   if(!head.subarray(0,8).equals(MAGIC))throw Error('Неверный формат');
+   const d=crypto.createDecipheriv('aes-256-gcm',current,head.subarray(8));
+   d.setAuthTag(tag);
+   // Limit the expanded data as well as checking free space up front.
+   const {Transform}=require('node:stream');
+   let remaining=await available(path.dirname(dest));
+   const budget=new Transform({transform(chunk,encoding,next){
+    remaining-=chunk.length;
+    next(remaining<0?Error('Недостаточно места для извлечения копии'):null,chunk);
+   }});
+   await pipeline(input.createReadStream({start:20,end:size-17,autoClose:false}),d,zlib.createGunzip(),budget,
+    fs.createWriteStream(tmp,{flags:'wx',mode:0o600}));
+   await fs.promises.copyFile(tmp,dest,fs.constants.COPYFILE_EXCL);
+  }finally{
+   current.fill(0);
+   await input?.close();
+   await fs.promises.rm(tmp,{force:true});
+  }
+ }
+ async function available(folder){
+  const stat=await fs.promises.statfs(folder);
+  // A verified temporary file and an exclusive copy coexist until commit.
+  return Math.floor((stat.bavail*stat.bsize-16*1024*1024)/2);
+ }
+ let extracting=false;
+ async function recoverAll(selection){
+  if(!key)throw Error('Сначала разблокируйте резервные копии');
+  if(extracting)throw Error('Извлечение уже идёт');
+  extracting=true;
+  let dest;
+  try{
+   let files=await inventory();
+   if(selection!==undefined){
+    if(!Array.isArray(selection)||!selection.length)throw Error('Выбери копию');
+    const chosen=new Set(selection);
+    files=files.filter(f=>chosen.has(f.id));
+    if(files.length!==chosen.size)throw Error('Список копий изменился. Выбери копию заново.');
+   }
+   if(!files.length)throw Error('Зашифрованных копий пока нет');
+   await fs.promises.mkdir(recoveryDir,{recursive:true,mode:0o700});
+   if(await available(recoveryDir)<files.reduce((n,f)=>n+f.bytes,0))throw Error('Недостаточно места для извлечения копий');
+   dest=await fs.promises.mkdtemp(path.join(recoveryDir,'restored-'));
+   for(const {name,id,previous} of files){
+    const out=name.replace(/\.gz(?:\.prev)?\.gcm$/,'')+(previous?'.previous':'');
+    if(!out||out==='.'||out==='..')throw Error('Некорректное имя копии');
+    await decryptFile(path.join(directory,name),path.join(dest,out),id);
+   }
+   return {count:files.length,path:dest};
+  }catch(error){
+   if(dest)await fs.promises.rm(dest,{recursive:true,force:true});
+   throw error;
+  }finally{extracting=false}
+ }
+ return {unlock,lock,status,summary,backupSessions,backupLocal,schedule,decryptFile,recoverAll};
 }
 module.exports={createBackupManager};

@@ -13,6 +13,8 @@ final class PetSeat {
     int duration;
     float lap,marker,markerX,markerY,markerAngle;
     float reveal,handX,handY,elbowX,elbowY,nod,closeEyes,page,puff,propAngle;
+    float steam,steamCycle;
+    private int blinkOffset;
 
     PetSeat(Random random){this.random=random;}
 
@@ -29,6 +31,7 @@ final class PetSeat {
         }
         activity=order[picked++];
         duration=MIN_MS+random.nextInt(MAX_MS-MIN_MS+1);
+        blinkOffset=random.nextInt(2300);
         sample(0);
     }
 
@@ -44,15 +47,19 @@ final class PetSeat {
         float t=elapsed>=duration?duration:PetMotion.poseTime(elapsed);
         float engage=PetMotion.ease(t/2100f)*PetMotion.ease((duration-t)/2300f);
         lap=marker=markerX=markerY=markerAngle=0;
-        closeEyes=page=puff=propAngle=0;
+        closeEyes=page=puff=propAngle=steam=steamCycle=0;
         nod=reveal=0;
         handX=167;handY=298;
         if(activity==Activity.DOZE){
             float breathing=wave(t/4600f),sleep=PetMotion.ease((t-900)/2400)*PetMotion.ease((duration-t-450)/1800);
             closeEyes=sleep;
-            nod=(5+2.6f*breathing)*sleep;
+            float dozeOff=between(t%13800,8400,9390,10100,10600);
+            nod=(5+2.6f*breathing+2.1f*dozeOff)*sleep;
             return;
         }
+        float eyeTime=(t+blinkOffset)%14700;
+        closeEyes=engage*(between(eyeTime,2740,2820,2890,3020)+
+            between(eyeTime,7090,7180,7280,7390)+between(eyeTime,12810,12890,12960,13060));
         float x=220,y=277;
         switch(activity){
             case TEA:{
@@ -61,6 +68,9 @@ final class PetSeat {
                 x=236-39*sip;y=279-85*sip;
                 propAngle=-10*sip;
                 nod=engage*(1.2f+2*sip);
+                closeEyes=Math.max(closeEyes,engage*between(phase,1880,2220,2600,3010));
+                steam=engage*(1-sip);
+                steamCycle=t%2420/2420;
                 break;
             }
             case BOOK:{

@@ -12,22 +12,27 @@ function createWorkshopOpener(rpc, dir = '/root/eva-workshop') {
     if (saved) {
       try {
         const {thread} = await rpc('thread/read', {threadId: saved});
-        if (thread.cwd !== dir) throw Error('Сохранённый чат принадлежит другому проекту');
+        if (thread?.id !== saved || thread.cwd !== dir) throw Error('Сохранённый чат принадлежит другому проекту');
         return saved;
       } catch (error) {
         if (!/thread not loaded|no rollout found for thread id|thread not found/i.test(error.message)) throw error;
       }
     }
-    const matches = [];
+    const matches = new Map(), pages = new Set();
     let cursor;
     do {
       const result = await rpc('thread/list', {cwd: dir, limit: 100, ...(cursor && {cursor})});
-      matches.push(...result.data.filter(t => t.cwd === dir));
+      for(const row of result.data){
+        if(!row?.id||row.cwd!==dir)continue;
+        if(row.id===saved)return saved;
+        matches.set(row.id,row);
+      }
       cursor = result.nextCursor;
+      if(cursor&&pages.has(cursor))throw Error('Не удалось получить следующую страницу чатов мастерской');
+      pages.add(cursor);
     } while (cursor);
-    let thread = matches.find(t => t.id === saved);
-    if (!thread && matches.length > 1) throw Error('Нашлось несколько чатов мастерской. Требуется выбрать нужный.');
-    thread ||= matches[0] || (await rpc('thread/start', {cwd: dir})).thread;
+    if (matches.size > 1) throw Error('Нашлось несколько чатов мастерской. Требуется выбрать нужный.');
+    const thread = matches.values().next().value || (await rpc('thread/start', {cwd: dir})).thread;
     if (!thread?.id || thread.cwd !== dir) throw Error('Не удалось открыть чат мастерской');
     fs.writeFileSync(file + '.tmp', JSON.stringify({id: thread.id}) + '\n', {mode: 0o600});
     fs.renameSync(file + '.tmp', file);

@@ -1,16 +1,22 @@
 'use strict';
 const fs=require('fs'),path=require('path');
+const router=require('./turn-router');
 module.exports=function townChat({rpc,cards,authenticated,root,questionPending=()=>false}){
  const file=path.join(root,'town-chat.json');
  let data={};try{data=JSON.parse(fs.readFileSync(file,'utf8'))}catch(e){if(e.code!=='ENOENT')throw e}
  const running=new Map(),messages=new Map();
+ let previous=null;
  let creating=null,resumed=false,sending=false,navigate=null,voiceMode=false;
  const save=()=>{fs.writeFileSync(file+'.tmp',JSON.stringify(data),{mode:0o600});fs.renameSync(file+'.tmp',file)};
  async function room(){
    if(!creating)creating=(async()=>{
      if(!data.thread){const r=await rpc('thread/start',{cwd:'/root'});data.thread=r.thread.id;save();resumed=true;}
      else if(!resumed){
-       try{await rpc('thread/resume',{threadId:data.thread});resumed=true;}
+       try{
+         const r=await rpc('thread/resume',{threadId:data.thread});
+         previous=router.restore(r.thread);
+         resumed=true;
+       }
        catch(e){
          if(!/no rollout found|list_turns is not supported yet/i.test(e.message))throw e;
          let missing=false;
@@ -29,7 +35,7 @@ module.exports=function townChat({rpc,cards,authenticated,root,questionPending=(
          const fresh=await rpc('thread/start',{cwd:'/root'});
          data.previousThreads=Array.isArray(data.previousThreads)?data.previousThreads:[];
          if(!data.previousThreads.includes(previousThread))data.previousThreads.push(previousThread);
-         data.thread=fresh.thread.id;save();resumed=true;
+         data.thread=fresh.thread.id;previous=null;save();resumed=true;
        }
      }
      return data.thread;
@@ -42,6 +48,10 @@ module.exports=function townChat({rpc,cards,authenticated,root,questionPending=(
    if(m.method==='turn/started'){
      running.set(thread,turn);
      if(thread===data.thread&&data.question){delete data.question;save();}
+   }
+   if(thread===data.thread&&m.method==='item/completed'&&p.item?.type==='userMessage'){
+     const req=router.fromMessage(p.item);
+     if(req.text||req.files)previous=router.classify({...req,previous}).context;
    }
    if(thread===data.thread&&m.method==='item/completed'&&p.item?.type==='agentMessage'&&p.item.phase!=='commentary')
      messages.set(turn,String(p.item.text||'').slice(0,64000));
@@ -56,6 +66,52 @@ module.exports=function townChat({rpc,cards,authenticated,root,questionPending=(
    }
  }
  function card(){const list=cards.list();return list.find(c=>c.waiting)||list[0]}
+ function forgetThread(id){
+   const c=cards.list().find(entry=>entry.thread===id);
+   if(c)cards.read(c.thread,c.turn,c.request);
+   if(navigate?.id===id)navigate=null;
+   running.delete(id);
+   if(data.thread===id){
+     delete data.thread;
+     delete data.answer;
+     delete data.question;
+     resumed=false;
+     previous=null;
+     save();
+   }
+ }
+ async function hasHistory(threadId){
+   try{
+     await rpc('thread/read',{threadId});
+     return true;
+   }catch(error){
+     if(!/thread not loaded|thread not found|no rollout found/i.test(error.message))throw error;
+   }
+   // A cold chat can still be resumable. Discard only confirmed missing results.
+   try{
+     await rpc('thread/resume',{threadId});
+     return true;
+   }catch(error){
+     if(/no rollout found for thread id/i.test(error.message))return false;
+     throw error;
+   }
+ }
+ async function openDestination(indicator){
+   if(indicator){
+     const waiting=card();
+     if(waiting?.waiting)return {id:waiting.thread,card:waiting};
+     if(data.question)return {id:data.thread};
+     if(running.size)return {id:[...running.keys()].at(-1)};
+     if(!data.answer)for(const c of cards.list()){
+       if(await hasHistory(c.thread)){
+         if(cards.list().includes(c))return {id:c.thread,card:c};
+       }else{
+         cards.read(c.thread,c.turn,c.request);
+       }
+     }
+   }
+   return {id:await room()};
+ }
  function settingsForChat(){try{return JSON.parse(fs.readFileSync(path.join(root,'voice-settings.json'),'utf8'))}catch{return {}}}
  function state(){
    const c=card(),settings=settingsForChat();
@@ -72,35 +128,43 @@ module.exports=function townChat({rpc,cards,authenticated,root,questionPending=(
      if(data.lastSend===o.id)return state();
      if(sending||running.has(data.thread))throw Error('Ева ещё отвечает в этом чате.');
      sending=true;
-     try{const id=await room(),s=settingsForChat(),full=s['eva-codex-access']==='full';
-       const options={approvalPolicy:full?'never':'on-request',sandboxPolicy:{type:full?'dangerFullAccess':'readOnly'}};
-       if(s['eva-codex-model'])options.model=s['eva-codex-model'];
-       if(['minimal','low','medium','high','xhigh'].includes(s['eva-main-effort']))options.effort=s['eva-main-effort'];
-       const params={...options,threadId:id,input:[{type:'text',text:o.text.trim()}],serviceTierForTurn:'default',
+     try{
+       const [id,models]=await Promise.all([
+         room(),router.catalog(params=>rpc('model/list',params)).catch(()=>[])
+       ]);
+       const s=settingsForChat(),full=s['eva-codex-access']==='full';
+       const text=o.text.trim();
+       const plan=()=>router.choose({models,settings:s,text,previous});
+       let route=plan();
+       const params={approvalPolicy:full?'never':'on-request',
+         sandboxPolicy:{type:full?'dangerFullAccess':'readOnly'},
+         threadId:id,input:[{type:'text',text}],serviceTierForTurn:'default',
          spoken:voiceMode||s.voiceOutput==='1'};
        let r;
-       try{r=await rpc('turn/start',params)}
+       try{r=await rpc('turn/start',{...params,...route.options})}
        catch(e){
          if(!/thread not loaded/i.test(e.message))throw e;
          resumed=false;
-         const retryId=await room();
-         params.threadId=retryId;
-         r=await rpc('turn/start',params);
+         params.threadId=await room();
+         route=plan();
+         r=await rpc('turn/start',{...params,...route.options});
        }
+       previous=route.context;
        if(data.answer?.id!==r.turn.id)running.set(params.threadId,r.turn.id);data.lastSend=o.id;save();
      }finally{sending=false}
      return state();
     }
     case 'read':if(data.answer?.id===o.id){cards.read(data.thread,o.id,null);delete data.answer;save()}return state();
-    case 'open':{const c=o.indicator&&card();
+    case 'open':{
      if(!authenticated())throw Error('Войди в аккаунт Codex, чтобы открыть чат комнаты.');
-     const id=c?.waiting?c.thread:o.indicator&&data.question?data.thread:o.indicator&&running.size?[...running.keys()].at(-1):o.indicator&&!data.answer&&c?c.thread:await room();
-     navigate={id,card:c?.thread===id?c:null,answer:id===data.thread?data.answer?.id:null};return {open:true};}
+     const target=await openDestination(o.indicator);
+     navigate={...target,answer:target.id===data.thread?data.answer?.id:null};
+     return {open:true,id:target.id};}
     case 'destination':return {id:navigate?.id||null};
     case 'opened':if(navigate&&navigate.id===o.id){const c=navigate.card;if(c&&!c.waiting)cards.read(c.thread,c.turn,null);if(data.answer&&navigate.answer===data.answer.id){cards.read(data.thread,data.answer.id,null);delete data.answer;save()}navigate=null}return {};
     case 'voice':voiceMode=o.enabled===true;return {};
     default:throw Error('Неизвестное действие');
    }
  }
- return {run,event};
+ return {run,event,forgetThread};
 };

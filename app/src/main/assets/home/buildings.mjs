@@ -195,12 +195,14 @@ export function drawBuilding(renderer,plot,climate,windowOpen) {
     const capStart=-edge+(vertical?.115:-.115),capEnd=-capStart;
     band(251,capStart,capEnd,height,.055,trim,'oak',.23);
     };
+    if(climate.interior&&index>=2)continue;
     if(climate.occupied&&index<2)renderer.structure(drawSide,false);else drawSide();
   }
   const metal=shape==='metal';
   const cover=()=>drawRoof(renderer,plot,{u:0,v:0,w:edge+.23,d:edge+.25,z:wallHeight+.125,rise:metal?.68:shape==='gable'?1.26:1.02,
     hip:shape==='hip'?(plot.theme==='shop'?1.24:1.85):0,turn:plot.theme==='home'||plot.theme==='shop',
     colour:roof,material:building.material,gable:shell,metal});
+  if(climate.interior)return;
   if(climate.occupied)renderer.structure(cover,"roof");else cover();
   if(plot.theme==='home'){
     box(251,.89,-1.55,wallHeight+.55,.34,.36,.77,[.80,.64,.53],'facade');

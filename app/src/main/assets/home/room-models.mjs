@@ -181,9 +181,13 @@ function lamp(m,o,s) {
   m.rod([x,y,.034],[x,y,h*.74],tall?.018:.015,tall?.013:.012,brass);
   if(!tall)m.rod([x,y,h*.71],[x+w*.08,y+d*.095,h*.79],.014,.011,brass);
   const cx=x+w*.06,cy=y+d*.075,r=Math.min(w,d)*(tall?.49:.40);
-  m.vessel(cx,cy,[[h*.65,r],[h*.69,r*.99],[h*.96,r*.59],[h,r*.56]],s.lit?f.cream:f.linen,14,'room-linen');
+  m.vessel(cx,cy,[[h*.65,r],[h*.69,r*.99],[h*.96,r*.59],[h,r*.56]],s.lit?[1.15,1.09,.89]:f.linen,14,'room-linen');
   m.vessel(cx,cy,[[h*.646,r],[h*.657,r*.996]],brass);
-  if(s.lit)m.vessel(cx,cy,[[h*.638,r*.71],[h*.645,r*.73]],[1,.82,.51]);
+  if(s.lit){
+    m.vessel(cx,cy,[[h*.638,r*.71],[h*.645,r*.73]],[1,.82,.51],12,'glow');
+    m.vessel(cx,cy,[[h*.657,r*1.003],[h*.686,r*.996]],[1,.84,.59],14,'glow');
+    m.vessel(cx,cy,[[h*.994,r*.565],[h*1.003,r*.55]],[1,.91,.72],14,'glow');
+  }
 }
 
 function cup(m) {

@@ -45,7 +45,10 @@ public final class TownWorld extends ContentProvider {
                         if(o.getInt("id")==id&&parts[1].equals(o.optString("use")))allowed=true;
                     }
                     if(!allowed)throw new JSONException("Предмет или действие отсутствует в снимке");
-                    queued=new JSONObject().put("id",id).put("use",parts[1]).toString();expires=now+300000;result="В очереди";
+                    // A café sofa can have the same object id as the sofa at home.
+                    queued=new JSONObject().put("id",id).put("use",parts[1])
+                        .put("location",scene.getString("location")).toString();
+                    expires=now+300000;result="В очереди";
                     reply.put("status",result);
                 }else throw new JSONException("Неизвестная команда");
                 b.putString("json",reply.toString());

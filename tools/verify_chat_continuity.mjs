@@ -78,7 +78,52 @@ export async function verifyChatContinuity(page,site) {
   }
   await page.rpc('Network.setCacheDisabled',{cacheDisabled:false});
   await page.rpc('Emulation.setEmulatedMedia',{features:[]});
+  await verifyReactions(page);
   console.log('Composited portrait continuity at cold load, delayed gesture, emotion, resume and reduced motion:',JSON.stringify(readings));
+}
+
+async function verifyReactions(page) {
+  const stage="document.querySelector('#avatar-stage')";
+  const face="document.querySelector('.avatar-cel-face')";
+  const group=key=>page.evaluate(`document.querySelector('#avatar-preview-groups [data-group=${key}]').click()`);
+  const choose=label=>page.evaluate(`[...document.querySelectorAll('#avatar-preview-buttons button')].find(b=>b.textContent===${JSON.stringify(label)}).click()`);
+  const held=(name,expression)=>page.until(`${stage}.dataset.greeting==='${name}' && ${stage}.dataset.expression==='${expression}' && ${stage}.dataset.greetingHeld==='1'`,name+' skipped '+expression);
+  const painted=expression=>page.until(`!${face}.hidden && ${face}.dataset.cel==='${expression}' && ${face}.dataset.frame==='11'`,expression+' did not finish');
+  await page.evaluate("avatarStage.classList.add('avatar-thinking');chatPortrait.emote(classifyAvatarItem.emotion('🤩'))");
+  await held('delight','excited');
+  await page.evaluate("avatarStage.classList.replace('avatar-thinking','avatar-speaking')");
+  await page.until("!avatarStage.dataset.greeting && !avatarStage.dataset.expression",'Speech did not reclaim the face');
+  await page.evaluate("avatarStage.classList.remove('avatar-speaking')");
+  await page.evaluate("document.querySelector('#avatar-preview-open').click()");
+  try{
+    await group('expressions');await painted('warm');
+    await page.evaluate("document.body.classList.add('eva-pet-chat')");
+    await page.until(face+".hidden && !document.querySelector('.avatar-idle-body')",'Hidden chat kept the preview artwork');
+    await page.evaluate("document.body.classList.remove('eva-pet-chat')");
+    await painted('warm');
+    await group('reactions');await choose('Дразнится');
+    await held('mischief','sly');
+    // Restarting an already-held drawing must advance without a fresh frame.
+    await choose('Дразнится');
+    await held('mischief','wink');await held('mischief','warm');
+    await choose('Хихикает');await held('chuckle','laugh');
+    await group('expressions');await painted('warm');
+    assert.equal(await page.evaluate(stage+'.hasAttribute("data-greeting")'),false);
+    await choose('Дуется');
+    assert.equal(await page.evaluate(`(()=>{
+      const list=document.querySelector('#avatar-preview-buttons');
+      const selected=list.querySelector('[aria-pressed=true]').getBoundingClientRect(),box=list.getBoundingClientRect();
+      return selected.top>=box.top-1 && selected.bottom<=box.bottom+1;
+    })()`),true,'The active preview button is outside the visible list');
+    await page.rpc('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+    await page.until("!document.querySelector('.avatar-idle-body')",'Preview kept breathing with motion disabled');
+    await group('reactions');await choose('Дразнится');await painted('wink');
+    assert.equal(await page.evaluate(stage+'.hasAttribute("data-greeting")'),false);
+    await group('gestures');await choose('Моргание');await painted('blink');
+  }finally{
+    await page.evaluate("document.body.classList.remove('eva-pet-chat');document.querySelector('#avatar-preview-close').click()");
+    await page.rpc('Emulation.setEmulatedMedia',{features:[]});
+  }
 }
 
 export async function verifyChatModels(page,site) {
@@ -115,6 +160,13 @@ export async function verifyChatModels(page,site) {
     if(process.env.EVA_UI_NO_CAPTURE!=='1'){const img=await facePixels(page);assert(img.teal>.04,'The packaged room robot did not appear in the chat: '+JSON.stringify(img));}
     await page.shot('chat-model');
   }else {await green();await page.shot('chat-model-fallback');}
+  await page.evaluate("$('appearance-open').click()");
+  await page.press("document.getElementById('frame-open')",'Adjust model framing');
+  await page.evaluate("$('frame-shift').value='10';$('frame-shift').dispatchEvent(new Event('input'))");
+  assert(await page.evaluate("$('avatar-stage').style.getPropertyValue('--chat-head-y')==='-10%'"));
+  assert(await page.evaluate("window.evaChatBack() && $('appearance-settings').open && $('frame-controls').hidden"));
+  await page.evaluate("$('frame-open').click();$('frame-reset').click();$('frame-done').click();$('appearance-close').click()");
+  assert(await page.evaluate("!$('appearance-settings').open && !document.body.classList.contains('eva-framing')"));
   await select(broken);
   await page.until("!document.body.classList.contains('eva-model-portrait') && !document.querySelector('#character-model-view canvas')",'An invalid import obscured the prior painted portrait');
   await select('');

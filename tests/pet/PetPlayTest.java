@@ -121,10 +121,11 @@ public final class PetPlayTest {
                 PetPlay.sample(p,act,t);
                 checkFold(p);
                 boolean throwing=act==PetPlay.Act.THROW||act==PetPlay.Act.PLANE;
-                if(act!=PetPlay.Act.SMOKE&&act!=PetPlay.Act.HEADPHONE_CHECK&&!throwing)check(p.upperDepth==1&&p.foreDepth==1,"Previous gesture altered another sleeve");
+                boolean reachesMouth=act==PetPlay.Act.SMOKE||act==PetPlay.Act.BUBBLES;
+                if(!reachesMouth&&act!=PetPlay.Act.HEADPHONE_CHECK&&!throwing)check(p.upperDepth==1&&p.foreDepth==1,"Previous gesture altered another sleeve");
                 if(throwing&&t<act.release)check(p.worldHandX()+(act==PetPlay.Act.PLANE?37:31)<=402,
                     "Held prop clipped before leaving the hand");
-                if(act==PetPlay.Act.SMOKE)checkMouthApproach(p);
+                if(reachesMouth)checkMouthApproach(p);
             }
         }
         for(int mode:new int[]{PetMotion.IDLE_YAWN,PetMotion.GREET,PetMotion.STRETCHING,PetMotion.IDLE_WINK}){
@@ -185,9 +186,65 @@ public final class PetPlayTest {
         }
     }
 
+    private static void checkDock(){
+        PetPlay plays=new PetPlay(new Random(89));
+        PetPlay.Act previous=null;
+        for(int round=0;round<30;round++){
+            Set<PetPlay.Act> seen=EnumSet.noneOf(PetPlay.Act.class);
+            for(int i=0;i<8;i++){
+                PetPlay.Act act=plays.nextDock();
+                check(act!=previous&&seen.add(act),"Repeated dock action "+act);
+                check(act.release==0,"A toy could cover another app");
+                previous=act;
+            }
+            check(seen.contains(PetPlay.Act.FIREFLY)&&seen.contains(PetPlay.Act.BUBBLES),"Missing dock gesture");
+        }
+    }
+
+    private static void checkParticles(){
+        PetPlay.Pose p=new PetPlay.Pose();
+        PetParticles fx=new PetParticles();
+        for(int index=0;index<PetParticles.BUBBLE_COUNT;index++){
+            boolean born=false,burst=false,gone=false;
+            for(int t=0;t<PetPlay.Act.BUBBLES.duration;t+=10){
+                if(!fx.bubble(t,index)){
+                    if(born)gone=true;
+                    continue;
+                }
+                PetPlay.sample(p,PetPlay.Act.BUBBLES,t);
+                if(!born){
+                    check(Math.hypot(p.handX()+PetParticles.LOOP_X-fx.x,p.handY()+PetParticles.LOOP_Y-fx.y)<2,
+                        "A bubble missed the loop at release");
+                    born=true;
+                }
+                check(!gone&&p.accent>.7f&&fx.radius>=0,"Unfinished or repeated burst");
+                float x=PetRig.PELVIS_X+p.shift+PetRig.rotateX(fx.x-PetRig.PELVIS_X,fx.y-PetRig.PELVIS_Y,p.lean);
+                float y=PetRig.PELVIS_Y+p.sink+PetRig.rotateY(fx.x-PetRig.PELVIS_X,fx.y-PetRig.PELVIS_Y,p.lean);
+                check(x+fx.radius+5<=402&&y-fx.radius-5>=80,"Bubble "+index+" clipped or overlapping captions at "+t);
+                if(fx.pop>0)burst=true;
+            }
+            check(born&&burst&&gone,"Each bubble should appear, drift and pop");
+        }
+        for(int t=0;t<PetPlay.Act.FIREFLY.duration;t+=10){
+            PetPlay.sample(p,PetPlay.Act.FIREFLY,t);
+            fx.firefly(t,p.handX(),p.handY());
+            if(t>=1710&&t<PetParticles.TAKEOFF)
+                check(Math.abs(fx.x-p.handX())<.01f&&Math.abs(fx.y+14-p.handY())<.01f,"Firefly slipped off the palm");
+            if(t>PetParticles.TAKEOFF){
+                float x=fx.x,y=fx.y;
+                fx.firefly(t,200,325);
+                check(fx.x==x&&fx.y==y,"Departing firefly still follows the moving arm");
+            }
+            check(fx.x>=200&&fx.x<=386&&fx.y>=91&&fx.y<=325&&fx.glow>=0&&fx.glow<=1,
+                "Firefly outside drawing area at "+t);
+        }
+    }
+
     public static void main(String[] args){
         verifyArms();
         checkNewBeats();
+        checkDock();
+        checkParticles();
         PetPlay scenes=new PetPlay(new Random(38));
         EnumSet<PetPlay.Act> seen=EnumSet.noneOf(PetPlay.Act.class);
         PetPlay.Pose pose=new PetPlay.Pose();

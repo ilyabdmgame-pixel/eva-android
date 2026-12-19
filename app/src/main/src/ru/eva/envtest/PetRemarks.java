@@ -14,6 +14,8 @@ final class PetRemarks {
         BOW(PetActLines.BOW),
         SNEEZE(PetActLines.SNEEZE),
         SHOULDER_ROLL(PetActLines.SHOULDER_ROLL),
+        BUBBLES(PetActLines.BUBBLES),
+        FIREFLY(PetActLines.FIREFLY),
         POCKETED(
             "Этот ярлык съел долгоносик.",
             "Мама, я облачное хранилище.",
